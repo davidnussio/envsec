@@ -1,11 +1,11 @@
-import { NodeFileSystem } from "@effect/platform-node"
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
 import { SqliteClient } from "@effect/sql-sqlite-node"
 import { assert, expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Layer } from "effect"
-import * as PersistedQueueTest from "effect-test/persistence/PersistedQueueTest"
+import * as PersistedQueueSqlTest from "effect-test/persistence/PersistedQueueSqlTest"
 import * as SqlCleanupTest from "effect-test/persistence/SqlCleanupTest"
-import { PersistedQueue, Persistence } from "effect/persistence"
-import { Reactivity } from "effect/reactivity"
+import * as Arr from "effect/Array"
+import { Persistence } from "effect/persistence"
 import * as SqlClient from "effect/sql/SqlClient"
 import { TestClock } from "effect/testing"
 
@@ -17,7 +17,7 @@ const ClientLayer = Effect.gen(function*() {
   })
 }).pipe(
   Layer.unwrap,
-  Layer.provide([NodeFileSystem.layer, Reactivity.layer])
+  Layer.provide(NodeFileSystem.layer)
 )
 
 const testLayer = (layer: Layer.Layer<Persistence.BackingPersistence, never, SqlClient.SqlClient>) =>
@@ -108,6 +108,30 @@ const suite = (
         expect(values).toEqual([{ name: "Alice" }, { name: "Bob" }, undefined])
       }))
 
+    it.effect("reused get expires", () =>
+      Effect.gen(function*() {
+        const persistence = yield* Persistence.BackingPersistence
+        const store = yield* persistence.make("test_store_reused_get")
+        yield* store.set("key", { name: "Alice" }, Duration.seconds(10))
+        const get = store.get("key")
+
+        assert.deepStrictEqual(yield* get, { name: "Alice" })
+        yield* TestClock.adjust(Duration.seconds(10))
+        assert.strictEqual(yield* get, undefined)
+      }))
+
+    it.effect("reused getMany expires", () =>
+      Effect.gen(function*() {
+        const persistence = yield* Persistence.BackingPersistence
+        const store = yield* persistence.make("test_store_reused_get_many")
+        yield* store.set("key", { name: "Alice" }, Duration.seconds(10))
+        const getMany = store.getMany(["key"])
+
+        assert.deepStrictEqual(yield* getMany, [{ name: "Alice" }])
+        yield* TestClock.adjust(Duration.seconds(10))
+        assert.deepStrictEqual(yield* getMany, [undefined])
+      }))
+
     it.effect("isolation between stores", () =>
       Effect.gen(function*() {
         const persistence = yield* Persistence.BackingPersistence
@@ -169,10 +193,7 @@ suite("single-table", Persistence.layerBackingSql, {
   injectionProbe: `') OR store_id='sqli_victim' AND ('1'='1`
 })
 
-PersistedQueueTest.suite(
-  "sql-sqlite-node",
-  PersistedQueue.layerStoreSql().pipe(Layer.provide(ClientLayer))
-)
+it.layer(ClientLayer)((it) => PersistedQueueSqlTest.suiteWith(it))
 
 it.layer(ClientLayer)("Persistence SQL cleanup", (it) => {
   it.effect("deletes expired entries in batches", () =>
@@ -198,6 +219,7 @@ it.layer(ClientLayer)("Persistence SQL cleanup", (it) => {
         value: "{}",
         expires: SqlCleanupTest.expiredAtEpoch
       }))
+      assert(Arr.isArrayNonEmpty(entries))
       yield* sql`INSERT INTO ${table} ${sql.insert(entries)}`.unprepared
       yield* sql`
         INSERT INTO ${table} (store_id, id, value, expires)

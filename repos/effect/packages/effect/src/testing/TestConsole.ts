@@ -4,9 +4,11 @@
  * When the test layer is provided, calls made through the Effect console APIs
  * are captured in memory instead of being written to the host console. Tests can
  * then assert on logged values deterministically. This module includes the
- * console layer, helpers for reading captured `Console.log` and `Console.error`
- * arguments, and access to the provided test console service.
+ * console layer, readers for captured `Console.log`, `Console.error`, `Console.warn`,
+ * `Console.info`, `Console.debug`, and `Console.trace` arguments, and access to
+ * the provided test console service.
  *
+ * @stability unstable
  * @since 4.0.0
  */
 import * as Array from "../Array.ts"
@@ -52,7 +54,12 @@ import * as Layer from "../Layer.ts"
  * @see {@link layer} for providing `TestConsole` to an effect
  * @see {@link logLines} for reading captured `Console.log` calls
  * @see {@link errorLines} for reading captured `Console.error` calls
+ * @see {@link warnLines} for reading captured `Console.warn` calls
+ * @see {@link infoLines} for reading captured `Console.info` calls
+ * @see {@link debugLines} for reading captured `Console.debug` calls
+ * @see {@link traceLines} for reading captured `Console.trace` calls
  *
+ * @stability unstable
  * @category models
  * @since 4.0.0
  */
@@ -77,6 +84,30 @@ export interface TestConsole extends Console.Console {
    * instance.
    */
   readonly errorLines: Effect.Effect<ReadonlyArray<unknown>>
+  /**
+   * Returns all parameters captured from `Console.warn` calls in call order.
+   *
+   * @since 4.1.5
+   */
+  readonly warnLines: Effect.Effect<ReadonlyArray<unknown>>
+  /**
+   * Returns all parameters captured from `Console.info` calls in call order.
+   *
+   * @since 4.1.5
+   */
+  readonly infoLines: Effect.Effect<ReadonlyArray<unknown>>
+  /**
+   * Returns all parameters captured from `Console.debug` calls in call order.
+   *
+   * @since 4.1.5
+   */
+  readonly debugLines: Effect.Effect<ReadonlyArray<unknown>>
+  /**
+   * Returns all parameters captured from `Console.trace` calls in call order.
+   *
+   * @since 4.1.5
+   */
+  readonly traceLines: Effect.Effect<ReadonlyArray<unknown>>
 }
 
 /**
@@ -87,6 +118,7 @@ export interface TestConsole extends Console.Console {
  *
  * Use when referring to types nested under the `TestConsole` namespace.
  *
+ * @stability unstable
  * @since 4.0.0
  */
 export declare namespace TestConsole {
@@ -173,6 +205,7 @@ export declare namespace TestConsole {
  *
  * @see {@link layer} for providing a `TestConsole` as a `Layer`
  *
+ * @stability unstable
  * @category constructors
  * @since 4.0.0
  */
@@ -185,11 +218,8 @@ export const make = Effect.gen(function*() {
     }
   }
 
-  const logLines = Effect.sync(() => Array.flatMap(entries, (entry) => entry.method === "log" ? entry.parameters : []))
-
-  const errorLines = Effect.sync(() =>
-    Array.flatMap(entries, (entry) => entry.method === "error" ? entry.parameters : [])
-  )
+  const lines = (method: TestConsole.Method) =>
+    Effect.sync(() => Array.flatMap(entries, (entry) => entry.method === method ? entry.parameters : []))
 
   return {
     assert: createEntryUnsafe("assert"),
@@ -211,8 +241,12 @@ export const make = Effect.gen(function*() {
     timeLog: createEntryUnsafe("timeLog"),
     trace: createEntryUnsafe("trace"),
     warn: createEntryUnsafe("warn"),
-    logLines,
-    errorLines
+    logLines: lines("log"),
+    errorLines: lines("error"),
+    warnLines: lines("warn"),
+    infoLines: lines("info"),
+    debugLines: lines("debug"),
+    traceLines: lines("trace")
   } as TestConsole
 })
 
@@ -250,6 +284,7 @@ export const make = Effect.gen(function*() {
  * @see {@link logLines} for reading captured `Console.log` calls directly
  * @see {@link errorLines} for reading captured `Console.error` calls directly
  *
+ * @stability unstable
  * @category testing
  * @since 4.0.0
  */
@@ -288,6 +323,7 @@ export const testConsoleWith = <A, E, R>(f: (console: TestConsole) => Effect.Eff
  * @see {@link make} for constructing the service value directly
  * @see {@link testConsoleWith} for accessing the provided test console service
  *
+ * @stability unstable
  * @category layers
  * @since 4.0.0
  */
@@ -324,6 +360,7 @@ export const layer: Layer.Layer<TestConsole> = Layer.effect(Console.Console)(mak
  * @see {@link errorLines} for reading captured `Console.error` output
  * @see {@link layer} for capturing console calls during a test
  *
+ * @stability unstable
  * @category testing
  * @since 4.0.0
  */
@@ -362,9 +399,90 @@ export const logLines: Effect.Effect<ReadonlyArray<unknown>, never, never> = tes
  * @see {@link logLines} for reading captured `Console.log` output
  * @see {@link layer} for capturing console calls during a test
  *
+ * @stability unstable
  * @category testing
  * @since 4.0.0
  */
 export const errorLines: Effect.Effect<ReadonlyArray<unknown>, never, never> = testConsoleWith(
   (console) => console.errorLines
+)
+
+/**
+ * Returns all parameters captured from `Console.warn` calls thus far, in call
+ * order, without formatting them or including calls to other console methods.
+ *
+ * **When to use**
+ *
+ * Use to assert on captured `Console.warn` output from a program provided with
+ * `TestConsole.layer`.
+ *
+ * @see {@link TestConsole} for the readers of other console methods
+ * @see {@link layer} for capturing console calls during a test
+ *
+ * @stability unstable
+ * @category testing
+ * @since 4.1.5
+ */
+export const warnLines: Effect.Effect<ReadonlyArray<unknown>, never, never> = testConsoleWith(
+  (console) => console.warnLines
+)
+
+/**
+ * Returns all parameters captured from `Console.info` calls thus far, in call
+ * order, without formatting them or including calls to other console methods.
+ *
+ * **When to use**
+ *
+ * Use to assert on captured `Console.info` output from a program provided with
+ * `TestConsole.layer`.
+ *
+ * @see {@link TestConsole} for the readers of other console methods
+ * @see {@link layer} for capturing console calls during a test
+ *
+ * @stability unstable
+ * @category testing
+ * @since 4.1.5
+ */
+export const infoLines: Effect.Effect<ReadonlyArray<unknown>, never, never> = testConsoleWith(
+  (console) => console.infoLines
+)
+
+/**
+ * Returns all parameters captured from `Console.debug` calls thus far, in call
+ * order, without formatting them or including calls to other console methods.
+ *
+ * **When to use**
+ *
+ * Use to assert on captured `Console.debug` output from a program provided with
+ * `TestConsole.layer`.
+ *
+ * @see {@link TestConsole} for the readers of other console methods
+ * @see {@link layer} for capturing console calls during a test
+ *
+ * @stability unstable
+ * @category testing
+ * @since 4.1.5
+ */
+export const debugLines: Effect.Effect<ReadonlyArray<unknown>, never, never> = testConsoleWith(
+  (console) => console.debugLines
+)
+
+/**
+ * Returns all parameters captured from `Console.trace` calls thus far, in call
+ * order, without formatting them or including calls to other console methods.
+ *
+ * **When to use**
+ *
+ * Use to assert on captured `Console.trace` output from a program provided with
+ * `TestConsole.layer`.
+ *
+ * @see {@link TestConsole} for the readers of other console methods
+ * @see {@link layer} for capturing console calls during a test
+ *
+ * @stability unstable
+ * @category testing
+ * @since 4.1.5
+ */
+export const traceLines: Effect.Effect<ReadonlyArray<unknown>, never, never> = testConsoleWith(
+  (console) => console.traceLines
 )

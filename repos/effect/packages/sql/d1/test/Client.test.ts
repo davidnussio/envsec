@@ -1,12 +1,14 @@
 import type { D1Result } from "@cloudflare/workers-types"
 import { D1Client } from "@effect/sql-d1"
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Effect } from "effect"
+import { Cause, Effect, Tracer } from "effect"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import { Statement } from "effect/sql"
 import { D1Miniflare } from "./utils.ts"
 
-describe("Client", () => {
+// Each test starts its own Miniflare instance. Concurrent startups compete for
+// CPU and share one running timeout, so run them one at a time.
+describe("Client", { concurrent: false, timeout: 30_000 }, () => {
   it.effect("raw preserves the native result envelope", () =>
     Effect.gen(function*() {
       const sql = yield* D1Client.D1Client
@@ -33,6 +35,28 @@ describe("Client", () => {
       const client = yield* D1Client.make({ db: failingDb })
       const error = yield* Effect.flip(client`SELECT 1`)
       assert.strictEqual(error.reason._tag, "UnknownError")
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Reactivity.layer)
+    ))
+
+  it.effect("fails with SqlError when prepare throws on raw and unprepared queries", () =>
+    Effect.gen(function*() {
+      const cause = new Error("prepare failed")
+      const failingDb = {
+        prepare: () => {
+          throw cause
+        }
+      } as any
+
+      const client = yield* D1Client.make({ db: failingDb })
+
+      for (const query of [client`SELECT 1`.raw, client`SELECT 1`.unprepared]) {
+        const error = yield* Effect.flip(query)
+        assert.strictEqual(error.reason._tag, "UnknownError")
+        assert.strictEqual(error.reason.operation, "prepare")
+        assert.strictEqual(error.reason.cause, cause)
+      }
     }).pipe(
       Effect.scoped,
       Effect.provide(Reactivity.layer)
@@ -206,6 +230,45 @@ describe("Client", () => {
       assert.deepStrictEqual(rows, [])
       assert.equal(Cause.hasDies(res), true)
     }).pipe(Effect.provide(D1Miniflare.layerClient)))
+
+  it.effect("names batches with the configured target and SpanNameGenerator", () =>
+    Effect.gen(function*() {
+      const db = {
+        prepare: () => ({ bind: () => ({}) }),
+        batch: async (statements: Array<unknown>) => statements.map(() => ({ results: [] }))
+      } as any
+      const sql = yield* D1Client.make({ db, spanAttributes: { "db.namespace": "app" } })
+      const spans: Array<Tracer.NativeSpan> = []
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options)
+          spans.push(span)
+          return span
+        }
+      })
+      yield* sql.batch([sql`SELECT 1`, sql`SELECT 2`]).pipe(Effect.withTracer(tracer))
+      yield* sql.batch([sql`SELECT 1`]).pipe(Effect.withTracer(tracer))
+      yield* sql.batch([sql`SELECT 1`]).pipe(
+        Effect.provideService(Statement.SpanNameGenerator, () => "sql.execute"),
+        Effect.withTracer(tracer)
+      )
+      yield* sql.batch([sql`SELECT 1`, sql`SELECT 2`]).pipe(
+        Effect.provideService(Statement.SpanNameGenerator, () => "sql.execute"),
+        Effect.withTracer(tracer)
+      )
+      assert.deepStrictEqual(
+        spans.map((span) => [span.name, span.attributes.get("db.namespace")]),
+        [
+          ["BATCH app", "app"],
+          ["app", "app"],
+          ["sql.execute", "app"],
+          ["BATCH app", "app"]
+        ]
+      )
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Reactivity.layer)
+    ))
 
   it.effect("should defect when batching in a transaction", () =>
     Effect.gen(function*() {

@@ -5,6 +5,7 @@
  * back as a layer or scoped effect, and supports invalidation so later users can
  * acquire a fresh context.
  *
+ * @stability unstable
  * @since 4.0.0
  */
 import * as Context from "./Context.ts"
@@ -15,7 +16,7 @@ import { getStackTraceLimit, setStackTraceLimit } from "./internal/stackTraceLim
 import * as Layer from "./Layer.ts"
 import * as RcRef from "./RcRef.ts"
 import type * as Schedule from "./Schedule.ts"
-import * as Scope from "./Scope.ts"
+import type * as Scope from "./Scope.ts"
 import type { Mutable } from "./Types.ts"
 
 const TypeId = "~effect/LayerRef"
@@ -37,6 +38,7 @@ const TypeId = "~effect/LayerRef"
  * @see {@link make} for constructing a `LayerRef` from a layer
  * @see {@link Service} for defining a `LayerRef` as a service class
  *
+ * @stability unstable
  * @category models
  * @since 4.0.0
  */
@@ -127,11 +129,12 @@ export interface LayerRef<in out I, in out E = never> {
  *
  * @see {@link Service} for defining a reusable service class around a `LayerRef`
  *
+ * @stability unstable
  * @category constructors
  * @since 4.0.0
  */
 export const make = Effect.fnUntraced(
-  function*<I, E, R, X, const Preload extends boolean = never, SE = never, SR = never>(
+  function*<I, E, R, X, const Preload extends boolean = false, SE = never, SR = never>(
     layer: Layer.Layer<I, E, R>,
     options?: {
       /**
@@ -154,11 +157,13 @@ export const make = Effect.fnUntraced(
     Scope.Scope | R | SR
   > {
     const context = yield* Effect.context<never>()
-    const memoMap = Layer.CurrentMemoMap.forkOrCreate(context)
 
     const rcRef = yield* RcRef.make({
-      acquire: Effect.contextWith((_: Context.Context<Scope.Scope>) =>
-        Layer.buildWithMemoMap(layer, memoMap, Context.get(_, Scope.Scope))
+      // Fork the creation-time memo map per acquisition so rebuilds don't reuse
+      // a live borrow (`Layer.build` would inherit the borrower's memo map).
+      acquire: Effect.flatMap(
+        Effect.scope,
+        (scope) => Layer.buildWithMemoMap(layer, Layer.CurrentMemoMap.forkOrCreate(context), scope)
       ),
       idleTimeToLive: options?.idleTimeToLive
     })
@@ -208,6 +213,7 @@ export const make = Effect.fnUntraced(
  *
  * @see {@link Service} for creating concrete `LayerRef` service classes
  *
+ * @stability unstable
  * @category services
  * @since 4.0.0
  */
@@ -301,6 +307,7 @@ export interface TagClass<
  *
  * @see {@link make} for creating a `LayerRef` value without defining a service class
  *
+ * @stability unstable
  * @category services
  * @since 4.0.0
  */
@@ -312,7 +319,7 @@ export const Service = <Self>() =>
   R,
   X,
   const Deps extends ReadonlyArray<Layer.Layer<any, any, any>> = [],
-  const Preload extends boolean = never,
+  const Preload extends boolean = false,
   SE = never,
   SR = never
 >(

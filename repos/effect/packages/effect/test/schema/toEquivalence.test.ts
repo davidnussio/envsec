@@ -4,6 +4,7 @@ import {
   Duration,
   Equivalence,
   HashMap,
+  HashSet,
   Option,
   Redacted,
   Result,
@@ -258,6 +259,19 @@ describe("toEquivalence", () => {
       assertFalse(equivalence({ a: 1 }, { a: 2 }))
     })
 
+    it("Record with a transformed key should select keys by the decoded key", () => {
+      const UpperCase = Schema.String.check(Schema.isPattern(/^[a-z]+$/)).pipe(
+        Schema.decodeTo(Schema.String.check(Schema.isPattern(/^[A-Z]+$/)), {
+          decode: SchemaGetter.transform((s: string) => s.toUpperCase()),
+          encode: SchemaGetter.transform((s: string) => s.toLowerCase())
+        })
+      )
+      const equivalence = Schema.toEquivalence(Schema.Record(UpperCase, Schema.Number))
+      assertTrue(equivalence({ A: 1 }, { A: 1 }))
+      assertFalse(equivalence({ A: 1 }, { A: 2 }))
+      assertFalse(equivalence({ A: 1 }, {}))
+    })
+
     it("Record(Symbol, Number)", () => {
       const a = Symbol.for("a")
       const b = Symbol.for("b")
@@ -437,6 +451,29 @@ describe("toEquivalence", () => {
     strictEqual(derivations, 1)
   })
 
+  it("compiles a shared nested schema once", () => {
+    let derivations = 0
+    const leaf = Schema.Number.pipe(
+      Schema.overrideToEquivalence(() => {
+        derivations++
+        return Equivalence.strictEqual<number>()
+      })
+    )
+    const pair = Schema.Struct({ a: leaf, b: leaf })
+    const schema = Schema.Struct({
+      left: pair,
+      right: pair,
+      tuple: Schema.TupleWithRest(Schema.Tuple([leaf]), [leaf, leaf]),
+      record: Schema.Record(Schema.String, leaf),
+      union: Schema.Union([leaf, Schema.String]),
+      option: Schema.Option(leaf),
+      redacted: Schema.Redacted(leaf)
+    })
+
+    Schema.toEquivalence(schema)
+    strictEqual(derivations, 1)
+  })
+
   it("selects transformed Union members on the Type side", () => {
     const Target = Schema.Struct({ value: Schema.String }).pipe(
       Schema.overrideToEquivalence(() => Equivalence.make((a, b) => a.value === b.value))
@@ -537,6 +574,15 @@ describe("toEquivalence", () => {
     assertFalse(equivalence(new Set([0, 1]), new Set([2, 2])))
   })
 
+  it.each([0, 1])("ReadonlySet rejects a proper subset of size %i in both orders", (size) => {
+    const equivalence = Schema.toEquivalence(Schema.ReadonlySet(Modulo2))
+    const subset = new Set([0, 1].slice(0, size))
+    const superset = new Set([0, 1])
+
+    assertFalse(equivalence(superset, subset))
+    assertFalse(equivalence(subset, superset))
+  })
+
   it("ReadonlyMap(Modulo2, Modulo3)", () => {
     const schema = Schema.ReadonlyMap(Modulo2, Modulo3)
     const equivalence = Schema.toEquivalence(schema)
@@ -553,6 +599,25 @@ describe("toEquivalence", () => {
     assertFalse(equivalence(new Map([[0, 1], [1, 2]]), new Map([[0, 1], [2, 2]])))
   })
 
+  it.each([0, 1])("ReadonlyMap rejects a proper subset of size %i in both orders", (size) => {
+    const equivalence = Schema.toEquivalence(Schema.ReadonlyMap(Modulo2, Modulo3))
+    const entries: Array<[number, number]> = [[0, 1], [1, 2]]
+    const subset = new Map(entries.slice(0, size))
+    const superset = new Map(entries)
+
+    assertFalse(equivalence(superset, subset))
+    assertFalse(equivalence(subset, superset))
+  })
+
+  it.each([0, 1])("HashSet rejects a proper subset of size %i in both orders", (size) => {
+    const equivalence = Schema.toEquivalence(Schema.HashSet(Modulo2))
+    const subset = HashSet.fromIterable([0, 1].slice(0, size))
+    const superset = HashSet.make(0, 1)
+
+    assertFalse(equivalence(superset, subset))
+    assertFalse(equivalence(subset, superset))
+  })
+
   it("HashMap(Modulo2, Modulo3)", () => {
     const schema = Schema.HashMap(Modulo2, Modulo3)
     const equivalence = Schema.toEquivalence(schema)
@@ -567,6 +632,16 @@ describe("toEquivalence", () => {
     assertFalse(equivalence(HashMap.make([0, 1]), HashMap.make([0, 2])))
     assertFalse(equivalence(HashMap.make([0, 1], [1, 2]), HashMap.make([0, 1], [1, 3])))
     assertFalse(equivalence(HashMap.make([0, 1], [1, 2]), HashMap.make([0, 1], [2, 2])))
+  })
+
+  it.each([0, 1])("HashMap rejects a proper subset of size %i in both orders", (size) => {
+    const equivalence = Schema.toEquivalence(Schema.HashMap(Modulo2, Modulo3))
+    const entries: Array<[number, number]> = [[0, 1], [1, 2]]
+    const subset = HashMap.fromIterable(entries.slice(0, size))
+    const superset = HashMap.fromIterable(entries)
+
+    assertFalse(equivalence(superset, subset))
+    assertFalse(equivalence(subset, superset))
   })
 
   it("Duration", () => {

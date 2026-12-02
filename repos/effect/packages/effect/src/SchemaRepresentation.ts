@@ -1,12 +1,12 @@
 /**
  * Open, compiler-extensible representation of Effect schemas.
  *
+ * @stability stable
  * @since 4.0.0
  */
 import * as InternalRecord from "./internal/record.ts"
 import * as InternalFromJsonSchemaDocument from "./internal/schema/fromJsonSchemaDocument.ts"
 import * as InternalFromRepresentation from "./internal/schema/fromRepresentation.ts"
-import * as InternalToCodeDocument from "./internal/schema/toCodeDocument.ts"
 import * as InternalToJsonSchemaDocument from "./internal/schema/toJsonSchemaDocument.ts"
 import * as InternalToRepresentation from "./internal/schema/toRepresentation.ts"
 import type * as JsonSchema from "./JsonSchema.ts"
@@ -18,6 +18,7 @@ import * as InternalGetter from "./SchemaGetter.ts"
 /**
  * Open persistence identity carried by declarations and opaque checks.
  *
+ * @stability stable
  * @category annotations
  * @since 4.0.0
  */
@@ -29,6 +30,7 @@ export interface RepresentationAnnotation {
 /**
  * Open persistence identity and schema dependencies carried by opaque checks.
  *
+ * @stability stable
  * @category annotations
  * @since 4.0.0
  */
@@ -39,6 +41,7 @@ export interface CheckRepresentationAnnotation<S> extends RepresentationAnnotati
 /**
  * Input and output contracts for JSON Schema compiler annotations.
  *
+ * @stability stable
  * @since 4.0.0
  */
 export declare namespace ToJsonSchema {
@@ -123,12 +126,19 @@ export declare namespace ToJsonSchema {
 /**
  * Input and output contracts for code generation annotations.
  *
+ * @stability experimental
  * @since 4.0.0
  */
 export declare namespace Generation {
   /**
    * Input for declaration code generation.
    *
+   * **Details**
+   *
+   * Interpolate the supplied code strings unchanged into the result. They may
+   * contain temporary references that are resolved after the callback returns.
+   *
+   * @stability experimental
    * @category models
    * @since 4.0.0
    */
@@ -139,6 +149,7 @@ export declare namespace Generation {
   /**
    * Output of declaration code generation.
    *
+   * @stability experimental
    * @category models
    * @since 4.0.0
    */
@@ -151,6 +162,7 @@ export declare namespace Generation {
   /**
    * Declaration code generator.
    *
+   * @stability experimental
    * @category models
    * @since 4.0.0
    */
@@ -159,6 +171,12 @@ export declare namespace Generation {
   /**
    * Input for check code generation.
    *
+   * **Details**
+   *
+   * Interpolate the supplied code strings unchanged into the result. They may
+   * contain temporary references that are resolved after the callback returns.
+   *
+   * @stability experimental
    * @category models
    * @since 4.0.0
    */
@@ -169,6 +187,7 @@ export declare namespace Generation {
   /**
    * Output of check code generation.
    *
+   * @stability experimental
    * @category models
    * @since 4.0.0
    */
@@ -180,6 +199,7 @@ export declare namespace Generation {
   /**
    * Check code generator.
    *
+   * @stability experimental
    * @category models
    * @since 4.0.0
    */
@@ -189,6 +209,7 @@ export declare namespace Generation {
 /**
  * A custom opaque declaration.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -203,6 +224,7 @@ export interface Declaration {
 /**
  * A lazily resolved representation.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -216,6 +238,7 @@ export interface Suspend {
 /**
  * A named reference.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -233,6 +256,7 @@ interface Keyword<Tag extends string> {
 /**
  * The null keyword representation.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -240,6 +264,7 @@ export interface Null extends Keyword<"Null"> {}
 /**
  * The undefined keyword representation.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -247,6 +272,7 @@ export interface Undefined extends Keyword<"Undefined"> {}
 /**
  * The void keyword representation.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -254,6 +280,7 @@ export interface Void extends Keyword<"Void"> {}
 /**
  * The never keyword representation.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -261,6 +288,7 @@ export interface Never extends Keyword<"Never"> {}
 /**
  * The unknown keyword representation.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -268,22 +296,31 @@ export interface Unknown extends Keyword<"Unknown"> {}
 /**
  * The any keyword representation.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
 export interface Any extends Keyword<"Any"> {}
 
 /**
- * A string representation.
+ * A string representation, optionally describing its content through a media
+ * type and a schema for the value encoded in the string.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
-export interface String extends Keyword<"String"> {}
+export interface String extends Keyword<"String"> {
+  readonly content?: {
+    readonly mediaType: string
+    readonly schema?: Representation | undefined
+  } | undefined
+}
 
 /**
  * A number representation.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -291,6 +328,7 @@ export interface Number extends Keyword<"Number"> {}
 /**
  * A boolean representation.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -298,6 +336,7 @@ export interface Boolean extends Keyword<"Boolean"> {}
 /**
  * A bigint representation.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -305,6 +344,7 @@ export interface BigInt extends Keyword<"BigInt"> {}
 /**
  * A symbol representation.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -318,6 +358,7 @@ export interface Symbol extends Keyword<"Symbol"> {}
  * The live representation stores the native literal value. Persistent codecs
  * add an explicit type discriminator when encoding it.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -333,6 +374,7 @@ export interface Literal extends Keyword<"Literal"> {
  * Globally registered symbols have an exact JSON string representation. Local
  * symbols have no JSON representation.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -343,6 +385,7 @@ export interface UniqueSymbol extends Keyword<"UniqueSymbol"> {
 /**
  * The object keyword representation.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -356,6 +399,7 @@ export interface ObjectKeyword extends Keyword<"ObjectKeyword"> {}
  * Enum members are stored as native string or finite number values. Persistent
  * codecs add an explicit type discriminator when encoding them.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -366,6 +410,7 @@ export interface Enum extends Keyword<"Enum"> {
 /**
  * A template literal representation.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -376,6 +421,7 @@ export interface TemplateLiteral extends Keyword<"TemplateLiteral"> {
 /**
  * A tuple element.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -388,6 +434,7 @@ export interface Element {
 /**
  * An array or tuple representation.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -409,6 +456,7 @@ export interface Arrays extends Keyword<"Arrays"> {
  * Local symbols can be represented while the schema is live, but persistent
  * codecs reject them because they cannot be reconstructed by identity.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -423,6 +471,7 @@ export interface PropertySignature {
 /**
  * An index signature.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -434,6 +483,7 @@ export interface IndexSignature {
 /**
  * An object representation.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -445,6 +495,7 @@ export interface Objects extends Keyword<"Objects"> {
 /**
  * A union representation.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -456,6 +507,7 @@ export interface Union extends Keyword<"Union"> {
 /**
  * The structural schema representation.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -486,6 +538,7 @@ export type Representation =
 /**
  * A structural check.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -494,6 +547,7 @@ export type Check = Filter | FilterGroup
 /**
  * An opaque leaf check.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -507,6 +561,7 @@ export interface Filter {
 /**
  * A non-empty group of checks.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -520,6 +575,7 @@ export interface FilterGroup {
 /**
  * Named representation definitions.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -530,6 +586,7 @@ export interface References {
 /**
  * A single representation and its definitions.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -541,6 +598,7 @@ export interface Document {
 /**
  * Multiple representations sharing definitions.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -552,6 +610,7 @@ export interface MultiDocument {
 /**
  * Reviver for a declaration.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -568,6 +627,7 @@ export interface DeclarationReviver<P> {
 /**
  * Reviver for a leaf check.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -584,6 +644,7 @@ export interface FilterReviver<P> {
 /**
  * Reviver for a check group.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -600,6 +661,7 @@ export interface FilterGroupReviver<P> {
 /**
  * A check reviver.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -608,6 +670,7 @@ export type CheckReviver<P> = FilterReviver<P> | FilterGroupReviver<P>
 /**
  * A typed reviver.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -616,6 +679,7 @@ export type Reviver<P> = DeclarationReviver<P> | CheckReviver<P>
 /**
  * A reviver erased only at collection boundaries.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -624,6 +688,7 @@ export type AnyReviver = Reviver<any>
 /**
  * Creates a declaration reviver while inferring its payload type from `payloadSchema`.
  *
+ * @stability stable
  * @category constructors
  * @since 4.0.0
  */
@@ -636,6 +701,7 @@ export const makeReviverDeclaration: <P>(
 /**
  * Creates a filter reviver while inferring its payload type from `payloadSchema`.
  *
+ * @stability stable
  * @category constructors
  * @since 4.0.0
  */
@@ -648,6 +714,7 @@ export const makeReviverFilter: <P>(
 /**
  * Creates a filter group reviver while inferring its payload type from `payloadSchema`.
  *
+ * @stability stable
  * @category constructors
  * @since 4.0.0
  */
@@ -728,6 +795,7 @@ const RedactedRepresentationPayload: Schema.Decoder<RedactedRepresentationPayloa
  *
  * @see {@link Schema.isTrimmed} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -746,6 +814,7 @@ export const isTrimmedReviver: FilterReviver<null> = makeReviverFilter(
  *
  * @see {@link Schema.isPattern} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -767,6 +836,7 @@ export const isPatternReviver: FilterReviver<{
  *
  * @see {@link Schema.isStringFinite} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -785,6 +855,7 @@ export const isStringFiniteReviver: FilterReviver<null> = makeReviverFilter(
  *
  * @see {@link Schema.isStringBigInt} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -803,6 +874,7 @@ export const isStringBigIntReviver: FilterReviver<null> = makeReviverFilter(
  *
  * @see {@link Schema.isStringSymbol} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -821,6 +893,7 @@ export const isStringSymbolReviver: FilterReviver<null> = makeReviverFilter(
  *
  * @see {@link Schema.isUUID} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -841,6 +914,7 @@ export const isUUIDReviver: FilterReviver<{
  *
  * @see {@link Schema.isGUID} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -859,6 +933,7 @@ export const isGUIDReviver: FilterReviver<null> = makeReviverFilter(
  *
  * @see {@link Schema.isULID} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -866,6 +941,25 @@ export const isULIDReviver: FilterReviver<null> = makeReviverFilter(
   "effect/schema/isULID",
   Schema.Null,
   ({ annotations }) => Schema.isULID(annotations)
+)
+
+/**
+ * Reviver for persisted `isAscii` checks.
+ *
+ * **When to use**
+ *
+ * Use when reconstructing documents that may contain checks created by {@link Schema.isAscii}.
+ *
+ * @see {@link Schema.isAscii} for creating the corresponding check
+ *
+ * @stability unstable
+ * @category validation
+ * @since 4.0.6
+ */
+export const isAsciiReviver: FilterReviver<null> = makeReviverFilter(
+  "effect/schema/isAscii",
+  Schema.Null,
+  ({ annotations }) => Schema.isAscii(annotations)
 )
 
 /**
@@ -877,6 +971,7 @@ export const isULIDReviver: FilterReviver<null> = makeReviverFilter(
  *
  * @see {@link Schema.isBase64} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -895,6 +990,7 @@ export const isBase64Reviver: FilterReviver<null> = makeReviverFilter(
  *
  * @see {@link Schema.isBase64Url} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -913,6 +1009,7 @@ export const isBase64UrlReviver: FilterReviver<null> = makeReviverFilter(
  *
  * @see {@link Schema.isStartingWith} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -933,6 +1030,7 @@ export const isStartingWithReviver: FilterReviver<{
  *
  * @see {@link Schema.isEndingWith} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -953,6 +1051,7 @@ export const isEndingWithReviver: FilterReviver<{
  *
  * @see {@link Schema.isIncluding} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -973,6 +1072,7 @@ export const isIncludingReviver: FilterReviver<{
  *
  * @see {@link Schema.isUppercased} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -991,6 +1091,7 @@ export const isUppercasedReviver: FilterReviver<null> = makeReviverFilter(
  *
  * @see {@link Schema.isLowercased} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -1009,6 +1110,7 @@ export const isLowercasedReviver: FilterReviver<null> = makeReviverFilter(
  *
  * @see {@link Schema.isCapitalized} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -1027,6 +1129,7 @@ export const isCapitalizedReviver: FilterReviver<null> = makeReviverFilter(
  *
  * @see {@link Schema.isUncapitalized} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -1045,6 +1148,7 @@ export const isUncapitalizedReviver: FilterReviver<null> = makeReviverFilter(
  *
  * @see {@link Schema.isFinite} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -1063,6 +1167,7 @@ export const isFiniteReviver: FilterReviver<null> = makeReviverFilter(
  *
  * @see {@link Schema.isGreaterThan} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -1083,6 +1188,7 @@ export const isGreaterThanReviver: FilterReviver<{
  *
  * @see {@link Schema.isGreaterThanOrEqualTo} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -1103,6 +1209,7 @@ export const isGreaterThanOrEqualToReviver: FilterReviver<{
  *
  * @see {@link Schema.isLessThan} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -1123,6 +1230,7 @@ export const isLessThanReviver: FilterReviver<{
  *
  * @see {@link Schema.isLessThanOrEqualTo} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -1143,6 +1251,7 @@ export const isLessThanOrEqualToReviver: FilterReviver<{
  *
  * @see {@link Schema.isBetween} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -1171,6 +1280,7 @@ export const isBetweenReviver: FilterReviver<{
  *
  * @see {@link Schema.isMultipleOf} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -1191,6 +1301,7 @@ export const isMultipleOfReviver: FilterReviver<{
  *
  * @see {@link Schema.isInt} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -1209,6 +1320,7 @@ export const isIntReviver: FilterReviver<null> = makeReviverFilter(
  *
  * @see {@link Schema.isMinLength} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -1229,6 +1341,7 @@ export const isMinLengthReviver: FilterReviver<{
  *
  * @see {@link Schema.isMaxLength} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -1249,6 +1362,7 @@ export const isMaxLengthReviver: FilterReviver<{
  *
  * @see {@link Schema.isBetweenLength} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -1265,6 +1379,7 @@ export const isBetweenLengthReviver: FilterReviver<{
  * Reviver for persisted `isMinCodePoints` checks.
  *
  * @see {@link Schema.isMinCodePoints} for creating the corresponding check
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -1280,6 +1395,7 @@ export const isMinCodePointsReviver: FilterReviver<{
  * Reviver for persisted `isMaxCodePoints` checks.
  *
  * @see {@link Schema.isMaxCodePoints} for creating the corresponding check
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -1295,6 +1411,7 @@ export const isMaxCodePointsReviver: FilterReviver<{
  * Reviver for persisted `isBetweenCodePoints` checks.
  *
  * @see {@link Schema.isBetweenCodePoints} for creating the corresponding check
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -1316,6 +1433,7 @@ export const isBetweenCodePointsReviver: FilterReviver<{
  *
  * @see {@link Schema.isMinSize} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -1336,6 +1454,7 @@ export const isMinSizeReviver: FilterReviver<{
  *
  * @see {@link Schema.isMaxSize} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -1356,6 +1475,7 @@ export const isMaxSizeReviver: FilterReviver<{
  *
  * @see {@link Schema.isBetweenSize} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -1377,6 +1497,7 @@ export const isBetweenSizeReviver: FilterReviver<{
  *
  * @see {@link Schema.isMinProperties} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -1397,6 +1518,7 @@ export const isMinPropertiesReviver: FilterReviver<{
  *
  * @see {@link Schema.isMaxProperties} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -1417,6 +1539,7 @@ export const isMaxPropertiesReviver: FilterReviver<{
  *
  * @see {@link Schema.isBetweenProperties} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -1438,6 +1561,7 @@ export const isBetweenPropertiesReviver: FilterReviver<{
  *
  * @see {@link Schema.isPropertyNames} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -1456,6 +1580,7 @@ export const isPropertyNamesReviver: FilterReviver<null> = makeReviverFilter(
  *
  * @see {@link Schema.isUnique} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -1473,6 +1598,7 @@ export const isUniqueReviver: FilterReviver<null> = makeReviverFilter(
  * Use when reconstructing documents that may contain checks created by {@link Schema.isUniqueKey}.
  *
  * @see {@link Schema.isUniqueKey} for creating the corresponding check
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -1491,6 +1617,7 @@ export const isUniqueKeyReviver: FilterReviver<null> = makeReviverFilter(
  *
  * @see {@link Schema.Option} for creating the corresponding schema
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
@@ -1512,6 +1639,7 @@ export const OptionReviver: DeclarationReviver<null> = makeReviverDeclaration(
  *
  * @see {@link Schema.Result} for creating the corresponding schema
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
@@ -1533,6 +1661,7 @@ export const ResultReviver: DeclarationReviver<null> = makeReviverDeclaration(
  *
  * @see {@link Schema.Redacted} for creating the corresponding schema
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
@@ -1554,6 +1683,7 @@ export const RedactedReviver: DeclarationReviver<RedactedRepresentationPayload> 
  *
  * @see {@link Schema.CauseReason} for creating the corresponding schema
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
@@ -1575,6 +1705,7 @@ export const CauseReasonReviver: DeclarationReviver<null> = makeReviverDeclarati
  *
  * @see {@link Schema.Cause} for creating the corresponding schema
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
@@ -1596,6 +1727,7 @@ export const CauseReviver: DeclarationReviver<null> = makeReviverDeclaration(
  *
  * @see {@link Schema.ErrorInstance} for creating the corresponding schema
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
@@ -1617,6 +1749,7 @@ export const ErrorInstanceReviver: DeclarationReviver<ErrorRepresentationPayload
  *
  * @see {@link Schema.Exit} for creating the corresponding schema
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
@@ -1638,6 +1771,7 @@ export const ExitReviver: DeclarationReviver<null> = makeReviverDeclaration(
  *
  * @see {@link Schema.ReadonlyMap} for creating the corresponding schema
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
@@ -1653,6 +1787,7 @@ export const ReadonlyMapReviver: DeclarationReviver<null> = makeReviverDeclarati
 /**
  * Reviver for persisted {@link Schema.Graph} declarations.
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
@@ -1674,6 +1809,7 @@ export const GraphReviver: DeclarationReviver<"directed" | "undirected"> = makeR
  *
  * @see {@link Schema.HashMap} for creating the corresponding schema
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
@@ -1695,6 +1831,7 @@ export const HashMapReviver: DeclarationReviver<null> = makeReviverDeclaration(
  *
  * @see {@link Schema.ReadonlySet} for creating the corresponding schema
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
@@ -1716,6 +1853,7 @@ export const ReadonlySetReviver: DeclarationReviver<null> = makeReviverDeclarati
  *
  * @see {@link Schema.HashSet} for creating the corresponding schema
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
@@ -1737,6 +1875,7 @@ export const HashSetReviver: DeclarationReviver<null> = makeReviverDeclaration(
  *
  * @see {@link Schema.Chunk} for creating the corresponding schema
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
@@ -1758,6 +1897,7 @@ export const ChunkReviver: DeclarationReviver<null> = makeReviverDeclaration(
  *
  * @see {@link Schema.RegExp} for the corresponding schema
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
@@ -1775,6 +1915,7 @@ export const RegExpReviver: DeclarationReviver<null> = makeFixedDeclarationReviv
  *
  * @see {@link Schema.URL} for the corresponding schema
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
@@ -1789,6 +1930,7 @@ export const URLReviver: DeclarationReviver<null> = makeFixedDeclarationReviver(
  *
  * @see {@link Schema.Date} for the corresponding schema
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
@@ -1803,6 +1945,7 @@ export const DateReviver: DeclarationReviver<null> = makeFixedDeclarationReviver
  *
  * @see {@link Schema.Duration} for the corresponding schema
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
@@ -1814,6 +1957,7 @@ export const DurationReviver: DeclarationReviver<null> = makeFixedDeclarationRev
 /**
  * Reviver for persisted {@link Schema.ByteSize} declarations.
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
@@ -1831,12 +1975,52 @@ export const ByteSizeReviver: DeclarationReviver<null> = makeFixedDeclarationRev
  *
  * @see {@link Schema.BigDecimal} for the corresponding schema
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
 export const BigDecimalReviver: DeclarationReviver<null> = makeFixedDeclarationReviver(
   "effect/schema/BigDecimal",
   Schema.BigDecimal
+)
+
+/**
+ * Reviver for persisted {@link Schema.SemVer} declarations.
+ *
+ * @see {@link Schema.SemVer} for the corresponding schema
+ * @stability unstable
+ * @category schemas
+ * @since 4.0.6
+ */
+export const SemVerReviver: DeclarationReviver<null> = makeFixedDeclarationReviver(
+  "effect/schema/SemVer",
+  Schema.SemVer
+)
+
+/**
+ * Reviver for persisted {@link Schema.SemVerRange} declarations.
+ *
+ * @see {@link Schema.SemVerRange} for the corresponding schema
+ * @stability unstable
+ * @category schemas
+ * @since 4.0.6
+ */
+export const SemVerRangeReviver: DeclarationReviver<null> = makeFixedDeclarationReviver(
+  "effect/schema/SemVerRange",
+  Schema.SemVerRange
+)
+
+/**
+ * Reviver for persisted {@link Schema.Rational} declarations.
+ *
+ * @see {@link Schema.Rational} for the corresponding schema
+ * @stability unstable
+ * @category schemas
+ * @since 4.1.3
+ */
+export const RationalReviver: DeclarationReviver<null> = makeFixedDeclarationReviver(
+  "effect/schema/Rational",
+  Schema.Rational
 )
 
 /**
@@ -1848,6 +2032,7 @@ export const BigDecimalReviver: DeclarationReviver<null> = makeFixedDeclarationR
  *
  * @see {@link Schema.File} for the corresponding schema
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
@@ -1862,6 +2047,7 @@ export const FileReviver: DeclarationReviver<null> = makeFixedDeclarationReviver
  *
  * @see {@link Schema.FormData} for the corresponding schema
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
@@ -1879,6 +2065,7 @@ export const FormDataReviver: DeclarationReviver<null> = makeFixedDeclarationRev
  *
  * @see {@link Schema.URLSearchParams} for the corresponding schema
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
@@ -1896,6 +2083,7 @@ export const URLSearchParamsReviver: DeclarationReviver<null> = makeFixedDeclara
  *
  * @see {@link Schema.Uint8Array} for the corresponding schema
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
@@ -1913,6 +2101,7 @@ export const Uint8ArrayReviver: DeclarationReviver<null> = makeFixedDeclarationR
  *
  * @see {@link Schema.DateTimeUtc} for the corresponding schema
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
@@ -1930,6 +2119,7 @@ export const DateTimeUtcReviver: DeclarationReviver<null> = makeFixedDeclaration
  *
  * @see {@link Schema.TimeZoneOffset} for the corresponding schema
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
@@ -1947,6 +2137,7 @@ export const TimeZoneOffsetReviver: DeclarationReviver<null> = makeFixedDeclarat
  *
  * @see {@link Schema.TimeZoneNamed} for the corresponding schema
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
@@ -1964,6 +2155,7 @@ export const TimeZoneNamedReviver: DeclarationReviver<null> = makeFixedDeclarati
  *
  * @see {@link Schema.TimeZone} for the corresponding schema
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
@@ -1981,6 +2173,7 @@ export const TimeZoneReviver: DeclarationReviver<null> = makeFixedDeclarationRev
  *
  * @see {@link Schema.DateTimeZoned} for the corresponding schema
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
@@ -1998,6 +2191,7 @@ export const DateTimeZonedReviver: DeclarationReviver<null> = makeFixedDeclarati
  *
  * @see {@link Schema.isGreaterThanDate} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -2018,6 +2212,7 @@ export const isGreaterThanDateReviver: FilterReviver<{
  *
  * @see {@link Schema.isGreaterThanOrEqualToDate} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -2038,6 +2233,7 @@ export const isGreaterThanOrEqualToDateReviver: FilterReviver<{
  *
  * @see {@link Schema.isLessThanDate} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -2058,6 +2254,7 @@ export const isLessThanDateReviver: FilterReviver<{
  *
  * @see {@link Schema.isLessThanOrEqualToDate} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -2078,6 +2275,7 @@ export const isLessThanOrEqualToDateReviver: FilterReviver<{
  *
  * @see {@link Schema.isBetweenDate} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -2106,6 +2304,7 @@ export const isBetweenDateReviver: FilterReviver<{
  *
  * @see {@link Schema.isGreaterThanBigInt} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -2126,6 +2325,7 @@ export const isGreaterThanBigIntReviver: FilterReviver<{
  *
  * @see {@link Schema.isGreaterThanOrEqualToBigInt} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -2146,6 +2346,7 @@ export const isGreaterThanOrEqualToBigIntReviver: FilterReviver<{
  *
  * @see {@link Schema.isLessThanBigInt} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -2166,6 +2367,7 @@ export const isLessThanBigIntReviver: FilterReviver<{
  *
  * @see {@link Schema.isLessThanOrEqualToBigInt} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -2186,6 +2388,7 @@ export const isLessThanOrEqualToBigIntReviver: FilterReviver<{
  *
  * @see {@link Schema.isBetweenBigInt} for creating the corresponding check
  *
+ * @stability stable
  * @category validation
  * @since 4.0.0
  */
@@ -2214,6 +2417,7 @@ export const isBetweenBigIntReviver: FilterReviver<{
  *
  * @see {@link Schema.Json} for the corresponding immutable JSON schema
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
@@ -2228,6 +2432,7 @@ export const JsonReviver: DeclarationReviver<null> = makeFixedDeclarationReviver
  *
  * @see {@link Schema.MutableJson} for the corresponding mutable JSON schema
  *
+ * @stability stable
  * @category schemas
  * @since 4.0.0
  */
@@ -2236,32 +2441,26 @@ export const MutableJsonReviver: DeclarationReviver<null> = makeFixedDeclaration
   Schema.MutableJson
 )
 
-const jsonSchemaRevivers: ReadonlyArray<AnyReviver> = [
-  JsonReviver,
-  isPatternReviver,
-  isFiniteReviver,
-  isGreaterThanReviver,
-  isGreaterThanOrEqualToReviver,
-  isLessThanReviver,
-  isLessThanOrEqualToReviver,
-  isMultipleOfReviver,
-  isIntReviver,
-  isMinLengthReviver,
-  isMaxLengthReviver,
-  isMinCodePointsReviver,
-  isMaxCodePointsReviver,
-  isMinPropertiesReviver,
-  isMaxPropertiesReviver,
-  isPropertyNamesReviver,
-  isUniqueReviver
-]
+interface FromJsonSchemaExperimentalOptions {
+  /**
+   * Closes objects with declared properties when every contributing object schema omits `additionalProperties`.
+   * Closing happens after composition is normalized, preserving inherited fields.
+   * Explicit additional-property declarations and free-form objects are preserved.
+   * Closed objects strip excess keys by default; use `onExcessProperty: "error"` to reject them.
+   *
+   * @default false
+   * @stability experimental
+   */
+  readonly closeObjects?: boolean | undefined
+}
 
 /**
  * Options for importing JSON Schema Draft 2020-12 documents.
  *
  * **When to use**
  *
- * Use when you need to configure pattern handling or transform each JSON Schema node before translation.
+ * Use when you need to configure pattern handling, preserve custom annotations, or transform each JSON Schema node
+ * before translation.
  *
  * **Details**
  *
@@ -2284,10 +2483,11 @@ const jsonSchemaRevivers: ReadonlyArray<AnyReviver> = [
  * `onEnter` must return a JSON Schema object. Its result is used directly, and exceptions raised by the callback pass
  * through unchanged.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
-export interface FromJsonSchemaOptions {
+export interface FromJsonSchemaOptions extends FromJsonSchemaExperimentalOptions {
   readonly onEnter?: ((schema: JsonSchema.JsonSchema) => JsonSchema.JsonSchema) | undefined
   /**
    * Controls how reached JSON Schema regular expression patterns are imported.
@@ -2295,11 +2495,48 @@ export interface FromJsonSchemaOptions {
    * @default "error"
    */
   readonly patterns?: "error" | "ignore" | "apply" | undefined
+  /**
+   * Selects additional JSON Schema keys to preserve as Effect schema annotations.
+   *
+   * **Details**
+   *
+   * Standard annotations such as `title` and `description` are imported independently of this predicate.
+   * Other keys are ignored by default. Selected values must be JSON-compatible and are kept as opaque metadata.
+   * Selection runs after `onEnter`. JSON Schema structural and validation keywords, Effect's reserved annotation
+   * keys, and keys starting with `~` are excluded before calling the predicate. Exceptions from the predicate
+   * pass through unchanged.
+   *
+   * **Gotchas**
+   *
+   * Import normalizes the schema. Selected annotations stay on surviving values when checks simplify, and
+   * annotations from eliminated alternatives or unreachable children are discarded. When schemas merge,
+   * later annotations overwrite earlier values for the same key, following the importer's merge order.
+   * Retaining an annotation does not enforce its semantics or preserve the original JSON Schema structure.
+   *
+   * **Example** (Preserving custom metadata on import and export)
+   *
+   * ```ts import.meta.vitest
+   * import { JsonSchema, Schema, SchemaRepresentation } from "effect"
+   *
+   * const document = JsonSchema.fromSchemaDraft2020_12({
+   *   type: "string",
+   *   "x-sensitive": true
+   * })
+   * const options = { includeAnnotationKey: (key: string) => key.startsWith("x-") }
+   * const schema = SchemaRepresentation.fromJsonSchemaDocument(document, options)
+   *
+   * Schema.toJsonSchemaDocument(schema, options).schema // => { type: "string", "x-sensitive": true }
+   * ```
+   *
+   * @see Schema.ToJsonSchemaOptions
+   */
+  readonly includeAnnotationKey?: ((key: string) => boolean) | undefined
 }
 
 /**
  * Runtime and TypeScript source generated for one schema.
  *
+ * @stability experimental
  * @category models
  * @since 4.0.0
  */
@@ -2309,56 +2546,9 @@ export interface Code {
 }
 
 /**
- * Creates generated runtime and TypeScript source strings for a schema.
- *
- * @category constructors
- * @since 4.0.0
- */
-export const makeCode: (runtime: string, Type: string) => Code = InternalToCodeDocument.makeCode
-
-/**
- * Auxiliary source artifact emitted while generating schema code.
- *
- * @category models
- * @since 4.0.0
- */
-export type Artifact =
-  | {
-    readonly _tag: "Symbol"
-    readonly identifier: string
-    readonly code: Code
-  }
-  | {
-    readonly _tag: "Enum"
-    readonly identifier: string
-    readonly code: Code
-  }
-  | {
-    readonly _tag: "Import"
-    readonly importDeclaration: string
-  }
-
-/**
- * Generated schema code together with named references and auxiliary artifacts.
- *
- * @category models
- * @since 4.0.0
- */
-export interface CodeDocument {
-  readonly codes: ReadonlyArray<Code>
-  readonly references: {
-    readonly nonRecursives: ReadonlyArray<{
-      readonly $ref: string
-      readonly code: Code
-    }>
-    readonly recursives: Readonly<Record<string, Code>>
-  }
-  readonly artifacts: ReadonlyArray<Artifact>
-}
-
-/**
  * Information supplied to a reference policy for one representation candidate.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -2393,6 +2583,7 @@ export interface ReferencePolicyInput {
  *
  * @see {@link ToRepresentationOptions} for configuring representation generation
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -2401,6 +2592,7 @@ export type ReferencePolicy = (input: ReferencePolicyInput) => string | undefine
 /**
  * Options for generating schema representations.
  *
+ * @stability stable
  * @category configuration
  * @since 4.0.0
  */
@@ -2438,6 +2630,7 @@ export interface ToRepresentationOptions {
  *
  * @see {@link toRepresentations} for multiple roots sharing one reference table
  *
+ * @stability stable
  * @category constructors
  * @since 4.0.0
  */
@@ -2459,6 +2652,7 @@ export function toRepresentation(ast: SchemaAST.AST, options?: ToRepresentationO
  *
  * @see {@link toRepresentation} for a single AST root
  *
+ * @stability stable
  * @category constructors
  * @since 4.0.0
  */
@@ -2474,8 +2668,9 @@ export function toRepresentations(
  *
  * **When to use**
  *
- * Use when an API such as `toCodeDocument` requires a `MultiDocument`.
+ * Use when an API requires a `MultiDocument` but you have a single representation document.
  *
+ * @stability stable
  * @category transforming
  * @since 4.0.0
  */
@@ -2526,6 +2721,7 @@ export function toMultiDocument(document: Document): MultiDocument {
  *
  * @see {@link toJsonSchemaMultiDocument} for multiple roots sharing definitions
  *
+ * @stability stable
  * @category transforming
  * @since 4.0.0
  */
@@ -2561,6 +2757,7 @@ export function toJsonSchemaDocument(
  *
  * @see {@link toJsonSchemaDocument} for a single root
  *
+ * @stability stable
  * @category transforming
  * @since 4.0.0
  */
@@ -2569,24 +2766,6 @@ export function toJsonSchemaMultiDocument(
   options?: Schema.ToJsonSchemaOptions
 ): JsonSchema.MultiDocument<"draft-2020-12"> {
   return InternalToJsonSchemaDocument.toJsonSchemaMultiDocument(document, options)
-}
-
-/**
- * Generates TypeScript source for live schema representations and their definitions.
- *
- * **When to use**
- *
- * Use when custom declarations and checks provide `toCode` callbacks and must be emitted without a central handler registry.
- *
- * **Gotchas**
- *
- * Opaque declarations and leaf checks require `toCode` callbacks. Callback results are used directly, and exceptions raised by a callback pass through unchanged.
- *
- * @category transforming
- * @since 4.0.0
- */
-export function toCodeDocument(document: MultiDocument): CodeDocument {
-  return InternalToCodeDocument.toCodeDocument(document)
 }
 
 const RepresentationSchema = Schema.suspend(
@@ -2762,7 +2941,14 @@ const RepresentationUnion = Schema.Union([
   makeKeywordSchema("Never"),
   makeKeywordSchema("Unknown"),
   makeKeywordSchema("Any"),
-  makeKeywordSchema("String"),
+  Schema.Struct({
+    _tag: Schema.tag("String"),
+    ...KeywordFields,
+    content: Schema.optional(Schema.Struct({
+      mediaType: Schema.String,
+      schema: Schema.optional(RepresentationSchema)
+    }))
+  }),
   makeKeywordSchema("Number"),
   makeKeywordSchema("Boolean"),
   makeKeywordSchema("BigInt"),
@@ -2812,6 +2998,7 @@ const decodeMultiDocument = Schema.decodeSync(MultiDocumentFromJson)
  * @see {@link toRepresentation} for constructing the live document
  * @see {@link toJsonMultiDocument} for documents with multiple roots
  *
+ * @stability stable
  * @category encoding
  * @since 4.0.0
  */
@@ -2833,6 +3020,7 @@ export function toJson(document: Document): Schema.Json {
  * @see {@link toRepresentations} for constructing the live multi-document
  * @see {@link toJson} for a single-root document
  *
+ * @stability stable
  * @category encoding
  * @since 4.0.0
  */
@@ -2855,6 +3043,7 @@ export function toJsonMultiDocument(document: MultiDocument): Schema.Json {
  * @see {@link fromRepresentation} for reconstructing a runtime schema
  * @see {@link fromJsonMultiDocument} for multiple roots sharing references
  *
+ * @stability stable
  * @category decoding
  * @since 4.0.0
  */
@@ -2877,6 +3066,7 @@ export function fromJson(input: Schema.Json): Document {
  * @see {@link fromRepresentations} for reconstructing runtime schemas
  * @see {@link fromJson} for a single root
  *
+ * @stability stable
  * @category decoding
  * @since 4.0.0
  */
@@ -2912,6 +3102,7 @@ export function fromJsonMultiDocument(input: Schema.Json): MultiDocument {
  * @see {@link fromJson} for decoding a persisted document
  * @see {@link fromRepresentations} for multiple roots sharing references
  *
+ * @stability stable
  * @category transforming
  * @since 4.0.0
  */
@@ -2936,6 +3127,7 @@ export function fromRepresentation(
  * @see {@link fromJsonMultiDocument} for decoding a persisted multi-document
  * @see {@link fromRepresentation} for a single root
  *
+ * @stability stable
  * @category transforming
  * @since 4.0.0
  */
@@ -2980,14 +3172,18 @@ export function fromRepresentations(
  *   conditional keywords and `minContains` / `maxContains` without `contains` have no validation effect and are ignored.
  * - Objects and arrays used as `const` values or `enum` members are rejected. Only strings, numbers, booleans, and null
  *   are supported.
- * - Intersections of overlapping unions are limited to disjoint root-type partitions and finite primitive `anyOf`
- *   literal sets. Other union intersections, including cases that would duplicate a nested choice, are rejected.
+ * - Intersections of overlapping unions are limited to alternatives separated by root types or required literal
+ *   properties, and finite primitive `anyOf`
+ *   literal sets, which may also be duplicated across branches. Other union intersections, including cases that would
+ *   duplicate any other nested choice, are rejected.
  * - Unknown extension keywords are ignored and their semantics are not enforced.
- * - Only direct local references to top-level definitions in the form `#/$defs/<escaped-token>` are supported. Root
- *   references, external references, and pointers below a definition are rejected with the supported reference format.
- *   Missing definitions are reported by name. References reached inside nested schema
- *   resources introduced by `$id` are rejected instead of resolved against the top-level definitions.
- * - Built-in declarations and checks are reconstructed with importer-owned revivers.
+ * - Only local references to top-level definitions in the form `#/$defs/<escaped-token>` are supported, optionally
+ *   followed by a pointer below the definition. A pointer target becomes a definition keyed by its escaped tokens, such
+ *   as `Name/properties/field`, and is rejected if a top-level definition already uses that key. Root references and
+ *   external references are rejected with the supported reference format. Missing definitions are reported by name.
+ *   References reached inside nested schema resources introduced by `$id` are rejected instead of resolved against the
+ *   top-level definitions.
+ * - Imported constraints use built-in schemas and checks.
  * - Pattern constraints reached during translation cause an error by default. Use `patterns: "apply"` only for trusted
  *   documents, or `patterns: "ignore"` to skip them. Ignoring patterns can both admit invalid values and reject valid
  *   values when `oneOf` branches start overlapping.
@@ -2997,6 +3193,7 @@ export function fromRepresentations(
  * @see {@link fromJsonSchemaMultiDocument} for multiple roots sharing definitions
  * @see {@link toRepresentation} for converting the result to a representation document
  *
+ * @stability stable
  * @category constructors
  * @since 4.0.0
  */
@@ -3004,7 +3201,7 @@ export function fromJsonSchemaDocument(
   document: JsonSchema.Document<"draft-2020-12">,
   options?: FromJsonSchemaOptions
 ): Schema.Top {
-  return InternalFromJsonSchemaDocument.fromJsonSchemaDocument(document, options, jsonSchemaRevivers)
+  return InternalFromJsonSchemaDocument.fromJsonSchemaDocument(document, options)
 }
 
 /**
@@ -3026,12 +3223,16 @@ export function fromJsonSchemaDocument(
  *   extension keywords are ignored and their semantics are not enforced.
  * - Objects and arrays used as `const` values or `enum` members are rejected. Only strings, numbers, booleans, and null
  *   are supported.
- * - Intersections of overlapping unions are limited to disjoint root-type partitions and finite primitive `anyOf`
- *   literal sets. Other union intersections, including cases that would duplicate a nested choice, are rejected.
- * - Only direct local references to top-level definitions in the form `#/$defs/<escaped-token>` are supported. Root
- *   references, external references, and pointers below a definition are rejected with the supported reference format.
- *   Missing definitions are reported by name. References reached inside nested schema
- *   resources introduced by `$id` are rejected instead of resolved against the top-level definitions.
+ * - Intersections of overlapping unions are limited to alternatives separated by root types or required literal
+ *   properties, and finite primitive `anyOf`
+ *   literal sets, which may also be duplicated across branches. Other union intersections, including cases that would
+ *   duplicate any other nested choice, are rejected.
+ * - Only local references to top-level definitions in the form `#/$defs/<escaped-token>` are supported, optionally
+ *   followed by a pointer below the definition. A pointer target becomes a definition keyed by its escaped tokens, such
+ *   as `Name/properties/field`, and is rejected if a top-level definition already uses that key. Root references and
+ *   external references are rejected with the supported reference format. Missing definitions are reported by name.
+ *   References reached inside nested schema resources introduced by `$id` are rejected instead of resolved against the
+ *   top-level definitions.
  * - Pattern constraints reached during translation cause an error by default. Use `patterns: "apply"` only for trusted
  *   documents, or `patterns: "ignore"` to skip them. Ignoring patterns can both admit invalid values and reject valid
  *   values when `oneOf` branches start overlapping.
@@ -3040,6 +3241,7 @@ export function fromJsonSchemaDocument(
  * @see {@link fromJsonSchemaDocument} for a single root
  * @see {@link toRepresentations} for converting the returned schema ASTs to a representation document
  *
+ * @stability stable
  * @category constructors
  * @since 4.0.0
  */
@@ -3047,5 +3249,5 @@ export function fromJsonSchemaMultiDocument(
   document: JsonSchema.MultiDocument<"draft-2020-12">,
   options?: FromJsonSchemaOptions
 ): readonly [Schema.Top, ...Array<Schema.Top>] {
-  return InternalFromJsonSchemaDocument.fromJsonSchemaMultiDocument(document, options, jsonSchemaRevivers)
+  return InternalFromJsonSchemaDocument.fromJsonSchemaMultiDocument(document, options)
 }

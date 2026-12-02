@@ -10,8 +10,7 @@ import type {
 } from "@opentelemetry/sdk-metrics"
 import { AggregationTemporality, DataPointType, InstrumentType } from "@opentelemetry/sdk-metrics"
 import type { InstrumentDescriptor } from "@opentelemetry/sdk-metrics/build/src/InstrumentDescriptor.js"
-import * as Arr from "effect/Array"
-import type * as Context from "effect/Context"
+import * as Context from "effect/Context"
 import * as Metric from "effect/Metric"
 import * as Rec from "effect/Record"
 import type * as Metrics from "../OtelMetrics.ts"
@@ -26,8 +25,6 @@ interface PreviousHistogramState {
   readonly count: number
   readonly sum: number
   readonly bucketCounts: ReadonlyArray<number>
-  readonly min: number
-  readonly max: number
 }
 
 interface PreviousSummaryState {
@@ -78,8 +75,22 @@ export class MetricProducerImpl implements MetricProducer {
   }
 
   collect(_options?: MetricCollectOptions): Promise<CollectionResult> {
-    const snapshot = Metric.snapshotUnsafe(this.context)
+    const context = this.context
+    // Read every hook before exporting: a hook may change the registry or
+    // another series' state.
+    const registered = Array.from(Context.get(context, Metric.MetricRegistry).values())
+    const states = registered.map((metadata) => metadata.hooks.get(context))
     const hrTimeNow = currentHrTime()
+    // Only series in this snapshot carry their delta state forward, so removed
+    // series do not leak state or report a negative delta when recreated.
+    const previousCounterState = this.previousCounterState
+    const previousHistogramState = this.previousHistogramState
+    const previousFrequencyState = this.previousFrequencyState
+    const previousSummaryState = this.previousSummaryState
+    this.previousCounterState = new Map()
+    this.previousHistogramState = new Map()
+    this.previousFrequencyState = new Map()
+    this.previousSummaryState = new Map()
     const metricData: Array<MetricData> = []
     const metricDataByName = new Map<string, MetricData>()
     const addMetricData = (data: MetricDataWithInstrumentDescriptor) => {
@@ -95,15 +106,16 @@ export class MetricProducerImpl implements MetricProducer {
       ? this.previousExportTimeNanos
       : this.startTimeNanos
 
-    for (let i = 0, len = snapshot.length; i < len; i++) {
-      const state = snapshot[i]
-      const attributes = state.attributes
-        ? Arr.reduce(Object.entries(state.attributes), {} as Record<string, string>, (acc, [key, value]) => {
-          Rec.assignProperty(acc, key, String(value))
-          return acc
-        })
-        : {}
-      const metricKey = makeMetricKey(state.id, state.attributes)
+    for (let i = 0, len = registered.length; i < len; i++) {
+      const metadata = registered[i]
+      const state: Metric.Metric.Snapshot = {
+        id: metadata.id,
+        type: metadata.type,
+        description: metadata.description,
+        attributes: metadata.attributes,
+        state: states[i]
+      }
+      const { attributes, key: metricKey } = seriesOf(metadata)
 
       switch (state.type) {
         case "Counter": {
@@ -111,7 +123,7 @@ export class MetricProducerImpl implements MetricProducer {
           let reportValue: number | bigint = currentCount
 
           if (isDelta) {
-            const previousCount = this.previousCounterState.get(metricKey)
+            const previousCount = previousCounterState.get(metricKey)
             if (previousCount !== undefined) {
               if (typeof currentCount === "bigint" && typeof previousCount === "bigint") {
                 reportValue = currentCount - previousCount
@@ -176,43 +188,41 @@ export class MetricProducerImpl implements MetricProducer {
           break
         }
         case "Histogram": {
-          const size = state.state.buckets.length
           const currentBuckets = {
-            boundaries: Arr.allocate(size - 1) as Array<number>,
-            counts: Arr.allocate(size) as Array<number>
+            boundaries: [] as Array<number>,
+            counts: [] as Array<number>
           }
-          let idx = 0
           let prev = 0
           for (const [boundary, value] of state.state.buckets) {
-            if (idx < size - 1) {
-              currentBuckets.boundaries[idx] = boundary
-            }
-            currentBuckets.counts[idx] = value - prev
+            if (boundary === Number.POSITIVE_INFINITY) break
+            currentBuckets.boundaries.push(boundary)
+            currentBuckets.counts.push(value - prev)
             prev = value
-            idx++
           }
+          // Derive overflow from the total count, whether or not boundaries include Infinity.
+          currentBuckets.counts.push(state.state.count - prev)
 
           let reportCount = state.state.count
           let reportSum = state.state.sum
           let reportBucketCounts = currentBuckets.counts
-          const reportMin = state.state.min
-          const reportMax = state.state.max
+          let reportExtrema = true
 
           if (isDelta) {
-            const previousState = this.previousHistogramState.get(metricKey)
+            const previousState = previousHistogramState.get(metricKey)
             if (previousState !== undefined) {
               reportCount = state.state.count - previousState.count
               reportSum = state.state.sum - previousState.sum
               reportBucketCounts = currentBuckets.counts.map((c, i) =>
                 Math.max(0, c - (previousState.bucketCounts[i] ?? 0))
               )
+              // Interval extrema cannot be derived from cumulative min / max,
+              // so omit the optional fields rather than report stale values
+              reportExtrema = false
             }
             this.previousHistogramState.set(metricKey, {
               count: state.state.count,
               sum: state.state.sum,
-              bucketCounts: currentBuckets.counts.slice(),
-              min: state.state.min,
-              max: state.state.max
+              bucketCounts: currentBuckets.counts.slice()
             })
           }
 
@@ -228,8 +238,7 @@ export class MetricProducerImpl implements MetricProducer {
                 counts: reportBucketCounts
               },
               count: reportCount,
-              min: reportMin,
-              max: reportMax,
+              ...(reportExtrema ? { min: state.state.min, max: state.state.max } : undefined),
               sum: reportSum
             }
           }
@@ -255,7 +264,7 @@ export class MetricProducerImpl implements MetricProducer {
             let reportValue = value
 
             if (isDelta) {
-              const previousOccurrences = this.previousFrequencyState.get(metricKey)
+              const previousOccurrences = previousFrequencyState.get(metricKey)
               if (previousOccurrences !== undefined) {
                 const previousValue = previousOccurrences.get(freqKey) ?? 0
                 reportValue = Math.max(0, value - previousValue)
@@ -321,7 +330,7 @@ export class MetricProducerImpl implements MetricProducer {
           let reportSum = state.state.sum
 
           if (isDelta) {
-            const previousState = this.previousSummaryState.get(metricKey)
+            const previousState = previousSummaryState.get(metricKey)
             if (previousState !== undefined) {
               reportCount = state.state.count - previousState.count
               reportSum = state.state.sum - previousState.sum
@@ -414,13 +423,33 @@ export class MetricProducerImpl implements MetricProducer {
   }
 }
 
-/** Creates a unique key for a metric including its attributes */
-const makeMetricKey = (id: string, attributes: Metric.Metric.AttributeSet | undefined): string => {
-  if (attributes === undefined || Object.keys(attributes).length === 0) {
-    return id
+interface Series {
+  /** Keys the delta state of the series. */
+  readonly key: string
+  /** Shared by the series' data points, so frozen. */
+  readonly attributes: Readonly<Record<string, string>>
+}
+
+// Registry metadata lives as long as its series, so each series is derived once.
+const seriesCache = new WeakMap<Metric.Metric.Metadata<any, any>, Series>()
+
+const seriesOf = (metadata: Metric.Metric.Metadata<any, any>): Series => {
+  let series = seriesCache.get(metadata)
+  if (series === undefined) {
+    const entries = metadata.attributes === undefined ? [] : Object.entries(metadata.attributes)
+    const attributes: Record<string, string> = {}
+    for (const [key, value] of entries) {
+      Rec.assignProperty(attributes, key, String(value))
+    }
+    series = {
+      key: entries.length === 0
+        ? metadata.id
+        : `${metadata.id}:${JSON.stringify(entries.sort((a, b) => a[0].localeCompare(b[0])))}`,
+      attributes: Object.freeze(attributes)
+    }
+    seriesCache.set(metadata, series)
   }
-  const sortedEntries = Object.entries(attributes).sort((a, b) => a[0].localeCompare(b[0]))
-  return `${id}:${JSON.stringify(sortedEntries)}`
+  return series
 }
 
 const currentHrTime = (): HrTime => {

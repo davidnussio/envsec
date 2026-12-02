@@ -14,7 +14,17 @@
     "./packages/**/typetest/**/*.ts",
     "./packages/**/benchmark/**/*.ts"
   ],
-  "exclude": ["**/node_modules/**", "**/dist/**", "./packages/platform/deno/**"],
+  "exclude": [
+    "**/node_modules/**",
+    "**/dist/**",
+    "./packages/platform/deno/**",
+    // Declares `Reactivity.Keys`, which would make reactivity keys strict for every test in this program.
+    // TSTyche still checks it in its own program.
+    "./packages/effect/typetest/reactivity/ReactivityKeys.tst.ts",
+    // Compiled by the package's own tsconfig.alchemy.json: the alchemy type
+    // graph loads bun globals that clash with this project's node globals.
+    "./packages/platform/cloudflare/typetest/AlchemyCloudflareCluster.tst.ts"
+  ],
   "compilerOptions": {
     "rootDir": ".",
     "noEmit": true,
@@ -26,10 +36,16 @@
       // that would otherwise be considered cyclic dependencies (e.g. loading `@effect/sql-sqlite-node` in the test
       // suite of `@effect/platform-node` which itself depends on `@effect/platform-node`).
       "effect": ["./packages/effect/src/index.ts"],
+      "effect/graphql": ["./packages/effect/src/graphql/index.ts"],
+      "effect/jose": ["./packages/effect/src/jose/index.ts"],
       "effect/schema": ["./packages/effect/src/schema/index.ts"],
       "effect/*": ["./packages/effect/src/*.ts"],
+      "@effect/ai-amazon-bedrock": ["./packages/ai/amazon-bedrock/src/index.ts"],
+      "@effect/ai-amazon-bedrock/*": ["./packages/ai/amazon-bedrock/src/*.ts"],
       "@effect/ai-anthropic": ["./packages/ai/anthropic/src/index.ts"],
       "@effect/ai-anthropic/*": ["./packages/ai/anthropic/src/*.ts"],
+      "@effect/ai-cloudflare": ["./packages/ai/cloudflare/src/index.ts"],
+      "@effect/ai-cloudflare/*": ["./packages/ai/cloudflare/src/*.ts"],
       "@effect/ai-openai-compat": ["./packages/ai/openai-compat/src/index.ts"],
       "@effect/ai-openai-compat/*": ["./packages/ai/openai-compat/src/*.ts"],
       "@effect/ai-openai": ["./packages/ai/openai/src/index.ts"],
@@ -38,6 +54,16 @@
       "@effect/ai-typesafe/*": ["./packages/ai/typesafe/src/*.ts"],
       "@effect/ai-openrouter": ["./packages/ai/openrouter/src/index.ts"],
       "@effect/ai-openrouter/*": ["./packages/ai/openrouter/src/*.ts"],
+      "@effect/chat-slack": ["./packages/chat/slack/src/index.ts"],
+      "@effect/chat-slack/*": ["./packages/chat/slack/src/*.ts"],
+      "@effect/chat-whatsapp": ["./packages/chat/whatsapp/src/index.ts"],
+      "@effect/chat-whatsapp/*": ["./packages/chat/whatsapp/src/*.ts"],
+      "@effect/chat-discord": ["./packages/chat/discord/src/index.ts"],
+      "@effect/chat-discord/*": ["./packages/chat/discord/src/*.ts"],
+      "@effect/chat-teams": ["./packages/chat/teams/src/index.ts"],
+      "@effect/chat-teams/*": ["./packages/chat/teams/src/*.ts"],
+      "@effect/chat-telegram": ["./packages/chat/telegram/src/index.ts"],
+      "@effect/chat-telegram/*": ["./packages/chat/telegram/src/*.ts"],
       "@effect/atom-react": ["./packages/atom/react/src/index.ts"],
       "@effect/atom-react/*": ["./packages/atom/react/src/*.ts"],
       "@effect/atom-vue": ["./packages/atom/vue/src/index.ts"],
@@ -50,6 +76,8 @@
       "@effect/platform-browser/*": ["./packages/platform/browser/src/*.ts"],
       "@effect/platform-bun": ["./packages/platform/bun/src/index.ts"],
       "@effect/platform-bun/*": ["./packages/platform/bun/src/*.ts"],
+      "@effect/platform-cloudflare": ["./packages/platform/cloudflare/src/index.ts"],
+      "@effect/platform-cloudflare/*": ["./packages/platform/cloudflare/src/*.ts"],
       "@effect/platform-node": ["./packages/platform/node/src/index.ts"],
       "@effect/platform-node/*": ["./packages/platform/node/src/*.ts"],
       "@effect/platform-node-shared": ["./packages/platform/node-shared/src/index.ts"],
@@ -87,8 +115,11 @@
       "@effect/bundle/*": ["./packages/tools/bundle/src/*.ts"],
       "@effect/docgen": ["./packages/tools/docgen/src/index.ts"],
       "@effect/docgen/*": ["./packages/tools/docgen/src/*.ts"],
+      "@effect/npm-promote": ["./packages/tools/npm-promote/src/NpmPromote.ts"],
+      "@effect/npm-promote/*": ["./packages/tools/npm-promote/src/*.ts"],
       "@effect/openapi-generator": ["./packages/tools/openapi-generator/src/index.ts"],
       "@effect/openapi-generator/*": ["./packages/tools/openapi-generator/src/*.ts"],
+      "@effect/graphql-generator/*": ["./packages/tools/graphql-generator/src/*.ts"],
       "@effect/oxc": ["./packages/tools/oxc/src/index.ts"],
       "@effect/oxc/*": ["./packages/tools/oxc/src/*.ts"],
       "@effect/tools-utils": ["./packages/tools/utils/src/index.ts"],
@@ -100,10 +131,11 @@
     },
     "plugins": [{
       "name": "@effect/language-service",
+      "effectFn": ["untraced"],
       "namespaceImportPackages": [],
       "includeSuggestionsInTsc": false,
       "ignoreEffectWarningsInTscExitCode": true,
-      "ignoreEffectErrorsInTscExitCode": true,
+      "ignoreEffectErrorsInTscExitCode": false,
       "overrides": [
         {
           "include": ["**/typetest/**/*.ts"],
@@ -116,7 +148,9 @@
       ],
       "diagnosticSeverity": {
         "unknownInEffectCatch": "off",
-        "multipleEffectProvide": "off"
+        "multipleEffectProvide": "off",
+        "unstableApiUsage": "off",
+        "effectFnOpportunity": "error"
       }
     }]
   }

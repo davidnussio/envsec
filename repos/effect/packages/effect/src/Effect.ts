@@ -1,3 +1,5 @@
+/// <reference lib="esnext.disposable" preserve="true" />
+
 /**
  * Describes workflows that run only when executed by the Effect runtime.
  *
@@ -8,6 +10,26 @@
  * creating effects, combining them, handling failures, managing resources, and
  * running effect programs.
  *
+ * A fiber runs in either an interruptible or an uninterruptible region.
+ * `interruptible`, `uninterruptible`, and `uninterruptibleMask` change the
+ * region for the effect they wrap.
+ *
+ * Interrupting a fiber records a request. In an interruptible region the
+ * fiber stops its current work. In an uninterruptible region it continues
+ * until it next enters an interruptible region, where the request takes effect.
+ *
+ * An interrupted fiber skips ordinary continuations and failure handlers in
+ * interruptible regions. By default, `onExit` runs cleanup and `Scope.close`
+ * runs registered finalizers in an uninterruptible region.
+ *
+ * Fork and run APIs start fibers in an interruptible region by default,
+ * regardless of the caller's region. Concurrent `all` and `forEach` effects
+ * inherit the caller's region. Any contender a race or timeout starts is
+ * initially interruptible.
+ *
+ * `Fiber.interrupt` waits for the fiber to finish, including its cleanup.
+ *
+ * @stability stable
  * @since 2.0.0
  */
 import type * as Arr from "./Array.ts"
@@ -19,7 +41,7 @@ import type * as ExecutionPlan from "./ExecutionPlan.ts"
 import * as Exit from "./Exit.ts"
 import type { Fiber } from "./Fiber.ts"
 import type * as Filter from "./Filter.ts"
-import { constant, dual, type LazyArg } from "./Function.ts"
+import { dual, type LazyArg } from "./Function.ts"
 import type { TypeLambda } from "./HKT.ts"
 import type { Inspectable } from "./Inspectable.ts"
 import * as core from "./internal/core.ts"
@@ -62,6 +84,7 @@ import type {
   ExcludeTag,
   ExtractReason,
   ExtractTag,
+  IsUnion,
   NarrowReason,
   NoInfer,
   OmitReason,
@@ -76,6 +99,7 @@ import type * as Unify from "./Unify.ts"
 /**
  * Type-level identifier for `Effect` values.
  *
+ * @stability stable
  * @category type IDs
  * @since 4.0.0
  */
@@ -84,6 +108,7 @@ export type TypeId = "~effect/Effect"
 /**
  * Runtime identifier used to recognize `Effect` values.
  *
+ * @stability stable
  * @category type IDs
  * @since 4.0.0
  */
@@ -110,6 +135,7 @@ export const TypeId: TypeId = core.EffectTypeId
  * To run an `Effect` value, you need a `Runtime`, which is a type that is
  * capable of executing `Effect` values.
  *
+ * @stability stable
  * @category models
  * @since 2.0.0
  */
@@ -124,6 +150,7 @@ export interface Effect<out A, out E = never, out R = never> extends Pipeable, I
 /**
  * Type-level unification support for `Effect` values.
  *
+ * @stability stable
  * @category models
  * @since 2.0.0
  */
@@ -137,6 +164,7 @@ export interface EffectUnify<A extends { [Unify.typeSymbol]?: any }> {
 /**
  * Type lambda used to represent `Effect` in higher-kinded APIs.
  *
+ * @stability stable
  * @category utility types
  * @since 2.0.0
  */
@@ -147,6 +175,7 @@ export interface EffectTypeLambda extends TypeLambda {
 /**
  * Variance interface for Effect, encoding the type parameters' variance.
  *
+ * @stability stable
  * @category models
  * @since 2.0.0
  */
@@ -167,6 +196,7 @@ export interface Variance<A, E, R> {
  * @see {@link Error} for extracting the failure type from the same `Effect`
  * @see {@link Services} for extracting the required services from the same `Effect`
  *
+ * @stability stable
  * @category utility types
  * @since 2.0.0
  */
@@ -188,6 +218,7 @@ export type Success<T> = T extends Effect<infer _A, infer _E, infer _R> ? _A
  * @see {@link Success} for extracting the success value type instead
  * @see {@link Services} for extracting the required services type instead
  *
+ * @stability stable
  * @category utility types
  * @since 2.0.0
  */
@@ -205,6 +236,7 @@ export type Error<T> = T extends Effect<infer _A, infer _E, infer _R> ? _E
  * @see {@link Success} for extracting the success value type instead
  * @see {@link Error} for extracting the failure type instead
  *
+ * @stability stable
  * @category utility types
  * @since 4.0.0
  */
@@ -223,6 +255,7 @@ export type Services<T> = T extends Effect<infer _A, infer _E, infer _R> ? _R
  * Effect.isEffect("hello") // => false
  * ```
  *
+ * @stability stable
  * @category guards
  * @since 2.0.0
  */
@@ -238,6 +271,7 @@ export const isEffect: (u: unknown) => u is Effect<unknown, unknown, unknown> = 
  *
  * @see {@link gen} for writing generator-based `Effect` programs that consume this iterator protocol
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -255,6 +289,7 @@ export interface EffectIterator<T extends Effect<any, any, any>> {
  * Namespace containing type utilities for the `Effect.all` function, which handles
  * collecting multiple effects into various output structures.
  *
+ * @stability stable
  * @category collecting
  * @since 2.0.0
  */
@@ -322,7 +357,7 @@ export declare namespace All {
    * @since 2.0.0
    */
   export type ReturnObject<T, Discard extends boolean, Mode extends boolean = false> = [T] extends [
-    Record<string, EffectAny>
+    Record<PropertyKey, EffectAny>
   ] ? Effect<
       Discard extends true ? void
         : {
@@ -362,7 +397,7 @@ export declare namespace All {
    * @since 2.0.0
    */
   export type Return<
-    Arg extends Iterable<EffectAny> | Record<string, EffectAny>,
+    Arg extends Iterable<EffectAny> | Record<PropertyKey, EffectAny>,
     O extends {
       readonly concurrency?: Concurrency | undefined
       readonly discard?: boolean | undefined
@@ -370,7 +405,7 @@ export declare namespace All {
     }
   > = [Arg] extends [ReadonlyArray<EffectAny>] ? ReturnTuple<Arg, IsDiscard<O>, IsResult<O>>
     : [Arg] extends [Iterable<EffectAny>] ? ReturnIterable<Arg, IsDiscard<O>, IsResult<O>>
-    : [Arg] extends [Record<string, EffectAny>] ? ReturnObject<Arg, IsDiscard<O>, IsResult<O>>
+    : [Arg] extends [Record<PropertyKey, EffectAny>] ? ReturnObject<Arg, IsDiscard<O>, IsResult<O>>
     : never
 
   type ObjectValues<T> = T extends unknown ? T[keyof T] : never
@@ -391,6 +426,8 @@ export declare namespace All {
  * results under the same keys. By default, the combined effect fails on the
  * first failure; with concurrent execution, effects that have already started
  * may be interrupted, while effects not yet started are skipped.
+ * Record inputs use own enumerable string and symbol properties.
+ * Non-enumerable and inherited properties are ignored.
  *
  * Options:
  *
@@ -398,6 +435,18 @@ export declare namespace All {
  * `mode: "result"` to run every effect and collect each success or failure as a
  * `Result` in the same output shape. Use `discard: true` to ignore successful
  * values and return `void`.
+ *
+ * With concurrent execution, a failure requests interruption of other effects
+ * that have already started. The returned effect waits for those fibers to finish,
+ * including their finalizers. Uninterruptible regions can delay completion.
+ * This fail-fast behavior does not apply to `mode: "result"`. Concurrent
+ * effects inherit the surrounding region's interruptibility.
+ *
+ * **Gotchas**
+ *
+ * Waiting for fiber cleanup does not ensure external work stops: a Promise
+ * can keep running unless the operation honors cancellation. Fibers started
+ * with `forkDetach` are not awaited.
  *
  * **Example** (Collecting tuple results in order)
  *
@@ -485,13 +534,14 @@ export declare namespace All {
  * ```
  *
  * @see {@link forEach} for iterating over elements and applying an effect.
+ * @stability stable
  * @category collecting
  * @since 2.0.0
  */
 export const all: <
   const Arg extends
     | Iterable<Effect<any, any, any>>
-    | Record<string, Effect<any, any, any>>,
+    | Record<PropertyKey, Effect<any, any, any>>,
   O extends {
     readonly concurrency?: Concurrency | undefined
     readonly discard?: boolean | undefined
@@ -526,6 +576,7 @@ export const all: <
  * await Effect.runPromise(program) // => [[1, 3], ['0 is even', '2 is even']]
  * ```
  *
+ * @stability stable
  * @category collecting
  * @since 2.0.0
  */
@@ -575,6 +626,7 @@ export const partition: {
  * output // => ["Adding 1 at index 0", "Adding 2 at index 1", "Adding 3 at index 2", 6]
  * ```
  *
+ * @stability stable
  * @category collecting
  * @since 2.0.0
  */
@@ -614,6 +666,7 @@ export const reduce: {
  * await Effect.runPromiseExit(program) // => Exit.fail(["0 is even", "2 is even"])
  * ```
  *
+ * @stability stable
  * @category collecting
  * @since 2.0.0
  */
@@ -668,6 +721,7 @@ export const validate: {
  * await Effect.runPromise(program) // => Option.some(3)
  * ```
  *
+ * @stability stable
  * @category collecting
  * @since 2.0.0
  */
@@ -696,6 +750,7 @@ export const findFirst: {
  *
  * @see {@link findFirst} for the simpler effectful predicate-based variant
  *
+ * @stability stable
  * @category collecting
  * @since 4.0.0
  */
@@ -722,8 +777,8 @@ export const findFirstFilter: {
  * The `forEach` function applies a provided operation to each element in the
  * iterable, producing a new effect that returns an array of results.
  *
- * If any effect fails, the iteration stops immediately (short-circuiting), and
- * the error is propagated.
+ * If any effect fails, the iteration short-circuits and propagates the error
+ * after cleanup.
  *
  * Concurrency:
  *
@@ -734,6 +789,17 @@ export const findFirstFilter: {
  *
  * If the `discard` option is set to `true`, the intermediate results are not
  * collected, and the final result of the operation is `void`.
+ *
+ * With concurrent execution, a failure requests interruption of other effects
+ * that have already started. The returned effect waits for those fibers to finish,
+ * including their finalizers. Uninterruptible regions can delay completion.
+ * Concurrent effects inherit the surrounding region's interruptibility.
+ *
+ * **Gotchas**
+ *
+ * Waiting for fiber cleanup does not ensure external work stops: a Promise
+ * can keep running unless the operation honors cancellation. Fibers started
+ * with `forkDetach` are not awaited.
  *
  * **Example** (Mapping over an iterable with effects)
  *
@@ -770,6 +836,7 @@ export const findFirstFilter: {
  * ```
  *
  * @see {@link all} for combining multiple effects into one.
+ * @stability stable
  * @category collecting
  * @since 2.0.0
  */
@@ -808,6 +875,7 @@ export const forEach: {
  * await Effect.runPromise(empty) // => Option.none()
  * ```
  *
+ * @stability stable
  * @category collecting
  * @since 2.0.0
  */
@@ -836,6 +904,7 @@ export const head: <A, E, R>(
  * output // => ["Current count: 1", "Current count: 2", "Current count: 3", "Current count: 4", "Current count: 5"]
  * ```
  *
+ * @stability stable
  * @category repetition
  * @since 2.0.0
  */
@@ -860,8 +929,9 @@ export const whileLoop: <A, E, R>(options: {
  *
  * **Details**
  *
- * An optional `AbortSignal` can be provided to allow for interruption of the
- * wrapped `Promise` API.
+ * If `evaluate` declares a parameter, it receives an `AbortSignal` that is
+ * aborted if the effect is interrupted. Zero-argument thunks do not allocate
+ * an `AbortController`.
  *
  * **Gotchas**
  *
@@ -870,6 +940,13 @@ export const whileLoop: <A, E, R>(options: {
  *
  * Interruption aborts the provided `AbortSignal`, but the underlying
  * asynchronous operation only stops if it observes that signal.
+ *
+ * The parameter check reads the `length` property of `evaluate`, which does
+ * not count a rest parameter or any parameter from the first default value
+ * onward. `(...args) => ...` and `(signal = fallback) => ...` therefore
+ * receive `undefined` instead of a signal, as do wrappers that forward
+ * arguments through rest parameters. Declare the signal as an ordinary
+ * parameter: `(signal) => ...`.
  *
  * **Example** (Wrapping a non-rejecting Promise)
  *
@@ -886,6 +963,7 @@ export const whileLoop: <A, E, R>(options: {
  * ```
  *
  * @see {@link tryPromise} for a version that can handle failures.
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
@@ -914,15 +992,23 @@ export const promise: <A>(
  * Passing `{ try, catch }` uses `catch` to map failures to an error of type
  * `E`.
  *
- * The thunk receives an `AbortSignal` that is aborted if the effect is
- * interrupted. The underlying asynchronous operation only stops if it observes
- * that signal.
+ * If the thunk declares a parameter, it receives an `AbortSignal` that is
+ * aborted if the effect is interrupted. The underlying asynchronous operation
+ * only stops if it observes that signal. Zero-argument thunks do not allocate
+ * an `AbortController`.
  *
  * **Gotchas**
  *
  * If `catch` throws while mapping the error, that thrown value is treated as a
  * defect. Return the error value you want in the error channel instead of
  * throwing it.
+ *
+ * The parameter check reads the thunk's `length` property, which does not
+ * count a rest parameter or any parameter from the first default value
+ * onward. `(...args) => ...` and `(signal = fallback) => ...` therefore
+ * receive `undefined` instead of a signal, as do wrappers that forward
+ * arguments through rest parameters. Declare the signal as an ordinary
+ * parameter: `(signal) => ...`.
  *
  * **Example** (Wrapping a fetch request that may fail)
  *
@@ -960,6 +1046,7 @@ export const promise: <A>(
  * ```
  *
  * @see {@link promise} if the effectful computation is asynchronous and does not throw errors.
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
@@ -992,6 +1079,7 @@ export const tryPromise: {
  * ```
  *
  * @see {@link fail} to create an effect that represents a failure.
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
@@ -1010,6 +1098,7 @@ export const succeed: <A>(value: A) => Effect<A> = internal.succeed
  * Effect.runSync(program) // => Option.none()
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
@@ -1028,6 +1117,7 @@ export const succeedNone: Effect<Option<never>> = internal.succeedNone
  * Effect.runSync(program) // => Option.some(42)
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
@@ -1048,6 +1138,11 @@ export const succeedSome: <A>(value: A) => Effect<Option<A>> = internal.succeedS
  * functions, and helping TypeScript unify return types when branches construct
  * different effects. Any side effects or scoped captures inside the thunk are
  * re-executed on each invocation.
+ *
+ * **Gotchas**
+ *
+ * If the thunk throws, the thrown value is treated as a defect, not as a typed
+ * failure. Use `Effect.try` when a throw should become a typed failure.
  *
  * **Example** (Lazily evaluating side effects)
  *
@@ -1119,6 +1214,7 @@ export const succeedSome: <A>(value: A) => Effect<Option<A>> = internal.succeedS
  * Effect.runSync(withSuspend(6, 2)) // => 3
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
@@ -1162,6 +1258,7 @@ export const suspend: <A, E, R>(
  * ```
  *
  * @see {@link try_ | try} for a version that can handle failures.
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
@@ -1172,6 +1269,7 @@ export {
   /**
    * Returns an effect that succeeds with `void`.
    *
+   * @stability stable
    * @category constructors
    * @since 2.0.0
    */
@@ -1183,6 +1281,7 @@ export {
   /**
    * Returns an effect that succeeds with `undefined`.
    *
+   * @stability stable
    * @category constructors
    * @since 4.0.0
    */
@@ -1199,10 +1298,20 @@ export {
  *
  * **Details**
  *
- * The registration function receives a `resume` callback and, when requested,
- * an `AbortSignal`. Call `resume` at most once with the effect that should
- * complete the fiber; later calls are ignored. Return an optional cleanup
- * effect from the registration function to run if the fiber is interrupted.
+ * The registration function receives a `resume` callback and, if it declares
+ * a second parameter, an `AbortSignal` that is aborted if the fiber is
+ * interrupted. Call `resume` at most once with the effect that should complete
+ * the fiber; later calls are ignored. Return an optional cleanup effect from
+ * the registration function to run if the fiber is interrupted.
+ *
+ * **Gotchas**
+ *
+ * The parameter check reads the registration function's `length` property,
+ * which must be at least `2` and does not count a rest parameter or any
+ * parameter from the first default value onward. `(...args) => ...` and
+ * `(resume, signal = fallback) => ...` therefore receive `undefined` instead
+ * of a signal, as do wrappers that forward arguments through rest parameters.
+ * Declare both as ordinary parameters: `(resume, signal) => ...`.
  *
  * **Example** (Integrating callback APIs)
  *
@@ -1222,6 +1331,7 @@ export {
  * output // => ["callback completed"]
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 4.0.0
  */
@@ -1246,6 +1356,7 @@ export const callback: <A, E = never, R = never>(
  * await Effect.runPromise(program) // => Option.none()
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
@@ -1270,6 +1381,7 @@ export const never: Effect<never> = internal.never
  * Effect.runSync(program) // => { x: 2, y: 3, sum: 5 }
  * ```
  *
+ * @stability stable
  * @category do notation
  * @since 2.0.0
  */
@@ -1287,6 +1399,7 @@ export const Do: Effect<{}> = internal.Do
  * @see {@link Do} for starting from an empty accumulated record
  * @see {@link bind} for adding fields produced by effects
  *
+ * @stability stable
  * @category do notation
  * @since 2.0.0
  */
@@ -1329,6 +1442,7 @@ export {
    * @see {@link Do} for starting from an empty accumulated record
    * @see {@link gen} for sequencing without accumulating a record
    *
+   * @stability stable
    * @category do notation
    * @since 2.0.0
    */
@@ -1359,6 +1473,7 @@ export {
  * @see {@link bindTo} for naming the success value of an existing effect
  * @see {@link gen} for generator-based sequencing without accumulating a record
  *
+ * @stability stable
  * @category do notation
  * @since 2.0.0
  */
@@ -1425,6 +1540,7 @@ export const bind: {
  * await Effect.runPromise(program) // => "Final amount to charge: 96"
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
@@ -1459,6 +1575,7 @@ export const gen: {
 /**
  * Type helpers for `Effect.gen` generator return signatures.
  *
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
@@ -1500,6 +1617,7 @@ export declare namespace gen {
  * ```
  *
  * @see {@link succeed} to create an effect that represents a successful value.
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
@@ -1528,6 +1646,7 @@ export const fail: <E>(error: E) => Effect<never, E> = internal.fail
  * Effect.runSync(Effect.flip(program)).operation // => "sync"
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
@@ -1559,6 +1678,7 @@ export const failSync: <E>(evaluate: LazyArg<E>) => Effect<never, E> = internal.
  * Effect.runSync(Effect.flip(program)) // => "Network error"
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
@@ -1587,6 +1707,7 @@ export const failCause: <E>(cause: Cause.Cause<E>) => Effect<never, E> = interna
  * Effect.runSync(Effect.flip(program)) // => "Error computed at runtime"
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
@@ -1629,6 +1750,7 @@ export const failCauseSync: <E>(
  * Effect.runSyncExit(program) // => Exit.die(defect)
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
@@ -1703,6 +1825,7 @@ export {
    *
    * @see {@link sync} if the effectful computation is synchronous and does not
    * throw errors.
+   * @stability stable
    * @category constructors
    * @since 2.0.0
    */
@@ -1728,6 +1851,7 @@ export {
  * output // => ["Before yield", "After yield"]
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
@@ -1752,6 +1876,7 @@ export const yieldNow: Effect<void> = internal.yieldNow
  * output // => ["High priority task", "Continued after yield"]
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 4.0.0
  */
@@ -1770,6 +1895,7 @@ export const yieldNowWith: (priority?: number) => Effect<void> = internal.yieldN
  * Effect.runSync(program) // => "number"
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 4.0.0
  */
@@ -1790,6 +1916,7 @@ export const withFiber: <A, E = never, R = never>(
  * Effect.runSync(program) // => "number"
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 4.0.0
  */
@@ -1821,6 +1948,7 @@ export const withFiberSucceed: <A, R = never>(
  * output // => [42, "Something went wrong"]
  * ```
  *
+ * @stability stable
  * @category converting
  * @since 4.0.0
  */
@@ -1839,7 +1967,9 @@ export const fromResult: <A, E>(result: Result.Result<A, E>) => Effect<A, E> = i
  * `Option.some` becomes a successful effect with the contained value, while
  * `Option.none` becomes a failed effect. By default the failure is a
  * `NoSuchElementError`, but you can provide an `onNone` callback to customize
- * the error value.
+ * the error value. For `Option.none`, `onNone` is evaluated on each execution,
+ * not when the effect is constructed. It is never called for `Option.some`.
+ * If `onNone` throws, the effect dies with the thrown value as a defect.
  *
  * **Example** (Converting an Option into an Effect)
  *
@@ -1860,6 +1990,7 @@ export const fromResult: <A, E>(result: Result.Result<A, E>) => Effect<A, E> = i
  * output // => [42, "NoSuchElementError", "missing"]
  * ```
  *
+ * @stability stable
  * @category converting
  * @since 4.0.0
  */
@@ -1907,6 +2038,7 @@ export const fromOption: <
  * Effect.runSync(program) // => Option.some(42)
  * ```
  *
+ * @stability stable
  * @category converting
  * @since 3.13.0
  */
@@ -1936,6 +2068,7 @@ export const transposeOption: <A = never, E = never, R = never>(
  * output // => ["missing", "hello"]
  * ```
  *
+ * @stability stable
  * @category converting
  * @since 4.0.0
  */
@@ -2015,6 +2148,7 @@ export const fromNullishOr: <A>(value: A) => Effect<NonNullable<A>, Cause.NoSuch
  * ```
  *
  * @see {@link tap} for a version that ignores the result of the effect.
+ * @stability stable
  * @category sequencing
  * @since 2.0.0
  */
@@ -2048,6 +2182,7 @@ export const flatMap: {
  * output // => ["hello"]
  * ```
  *
+ * @stability stable
  * @category sequencing
  * @since 2.0.0
  */
@@ -2132,6 +2267,7 @@ export const flatten: <A, E, R, E2, R2>(self: Effect<Effect<A, E, R>, E2, R2>) =
  * await Effect.runPromise(result2) // => 190
  * ```
  *
+ * @stability stable
  * @category sequencing
  * @since 2.0.0
  */
@@ -2200,6 +2336,7 @@ export const andThen: {
  * output // => ["Apply a discount to: 100", 95]
  * ```
  *
+ * @stability stable
  * @category sequencing
  * @since 2.0.0
  */
@@ -2245,9 +2382,12 @@ export const tap: {
  *
  * **Gotchas**
  *
- * `result` only captures typed, recoverable failures. Defects and
- * interruptions are not captured inside the `Result` and still fail the
- * effect.
+ * `result` only captures typed, recoverable failures. If the cause contains a
+ * defect, nothing is captured and every typed error is converted to a defect,
+ * preserving reason order and interrupts. A cause with only interruptions
+ * still fails the effect, but an interruption alongside a typed error does not
+ * prevent capture. The first typed error becomes a `Result.Failure` and the
+ * interruption is discarded.
  *
  * **Example** (Capturing success or failure as Result)
  *
@@ -2268,6 +2408,7 @@ export const tap: {
  * @see {@link option} for a version that uses `Option` instead.
  * @see {@link exit} for a version that encapsulates both recoverable errors and defects in an `Exit`.
  *
+ * @stability stable
  * @category error handling
  * @since 4.0.0
  */
@@ -2288,9 +2429,12 @@ export const result: <A, E, R>(self: Effect<A, E, R>) => Effect<Result.Result<A,
  *
  * **Gotchas**
  *
- * `option` only captures typed, recoverable failures as `Option.none`.
- * Defects and interruptions are not captured inside the `Option` and still
- * fail the effect.
+ * `option` only captures typed, recoverable failures as `Option.none`. If the
+ * cause contains a defect, nothing is captured and every typed error is
+ * converted to a defect, preserving reason order and interrupts. A cause with
+ * only interruptions still fails the effect, but an interruption alongside a
+ * typed error does not prevent capture. The effect succeeds with
+ * `Option.none()` and the interruption is discarded.
  *
  * `option` also discards typed failure values. Use `result` if the failure
  * value matters.
@@ -2311,6 +2455,7 @@ export const result: <A, E, R>(self: Effect<A, E, R>) => Effect<Result.Result<A,
  * @see {@link result} for a version that uses `Result` instead.
  * @see {@link exit} for a version that encapsulates both recoverable errors and defects in an `Exit`.
  *
+ * @stability stable
  * @category error handling
  * @since 2.0.0
  */
@@ -2330,9 +2475,8 @@ export const option: <A, E, R>(self: Effect<A, E, R>) => Effect<Option<A>, never
  * `exit` wraps an effect's success or failure inside an `Exit` type, allowing
  * you to handle both cases explicitly.
  *
- * The resulting effect cannot fail because the failure is encapsulated within
- * the `Exit.Failure` type. The error type is set to `never`, indicating that
- * the effect is structured to never fail directly.
+ * If the running fiber is interrupted in an interruptible region, `exit`
+ * does not turn that interruption into an `Exit` value.
  *
  * **Example** (Capturing completion as Exit)
  *
@@ -2350,9 +2494,11 @@ export const option: <A, E, R>(self: Effect<A, E, R>) => Effect<Option<A>, never
  * Effect.runSync(program2) // => Exit.fail("Something went wrong")
  * ```
  *
+ * @see {@link catchCause} for fiber interruption versus interruption in a cause
  * @see {@link option} for a version that uses `Option` instead.
  * @see {@link result} for a version that uses `Result` instead.
  *
+ * @stability stable
  * @category error handling
  * @since 2.0.0
  */
@@ -2419,6 +2565,7 @@ export const exit: <A, E, R>(
  * @see {@link mapError} for a version that operates on the error channel.
  * @see {@link mapBoth} for a version that operates on both channels.
  * @see {@link flatMap} or {@link andThen} for a version that can return a new effect.
+ * @stability stable
  * @category mapping
  * @since 2.0.0
  */
@@ -2454,6 +2601,7 @@ export const map: {
  * @see {@link map} for deriving the replacement value from the success value
  * @see {@link asVoid} for replacing the success value with `void`
  *
+ * @stability stable
  * @category mapping
  * @since 2.0.0
  */
@@ -2475,6 +2623,7 @@ export const as: {
  * Effect.runSync(program) // => Option.some(42)
  * ```
  *
+ * @stability stable
  * @category mapping
  * @since 2.0.0
  */
@@ -2493,6 +2642,7 @@ export const asSome: <A, E, R>(self: Effect<A, E, R>) => Effect<Option<A>, E, R>
  * Effect.runSync(program) // => undefined
  * ```
  *
+ * @stability stable
  * @category mapping
  * @since 2.0.0
  */
@@ -2524,6 +2674,7 @@ export const asVoid: <A, E, R>(self: Effect<A, E, R>) => Effect<void, E, R> = in
  * Effect.runSync(flipped) // => "Oh uh!"
  * ```
  *
+ * @stability stable
  * @category mapping
  * @since 2.0.0
  */
@@ -2584,6 +2735,7 @@ export const flip: <A, E, R>(self: Effect<A, E, R>) => Effect<E, A, R> = interna
  * @see {@link zipWith} for a version that combines the results with a custom function.
  * @see {@link all} for collecting a larger structure of effects.
  *
+ * @stability stable
  * @category zipping
  * @since 2.0.0
  */
@@ -2633,6 +2785,7 @@ export const zip: {
  * Effect.runSync(task3) // => 6
  * ```
  *
+ * @stability stable
  * @category zipping
  * @since 2.0.0
  */
@@ -2685,8 +2838,14 @@ export {
    * `catch` only handles recoverable errors. It will not recover from
    * unrecoverable defects.
    *
+   * Defects take precedence over typed errors. If the cause also contains a
+   * defect, the handler does not run and the failure is propagated with every
+   * typed error converted to a defect. An interruption alongside a typed error
+   * does not prevent recovery.
+   *
    * @see {@link catchCause} for a version that can recover from both recoverable and unrecoverable errors.
    *
+   * @stability stable
    * @category error handling
    * @since 4.0.0
    */
@@ -2706,6 +2865,12 @@ export {
  *
  * The error type must have a readonly `_tag` field. `catchTag` matches that
  * field and only handles errors with the requested tag.
+ *
+ * **Gotchas**
+ *
+ * If the cause contains a defect, the handler is skipped and every typed error
+ * is converted to a defect, preserving reason order and interrupts. An
+ * interruption alongside a typed error does not prevent recovery.
  *
  * **Example** (Handling a tagged error)
  *
@@ -2737,6 +2902,7 @@ export {
  * @see {@link catchTags} for handling multiple tagged errors in one call
  * @see {@link catchIf} for recovering from errors that match a predicate
  *
+ * @stability stable
  * @category error handling
  * @since 2.0.0
  */
@@ -2767,12 +2933,13 @@ export const catchTag: {
   >
   <
     A,
-    E,
-    R,
-    const K extends Tags<E> | Arr.NonEmptyReadonlyArray<Tags<E>>,
-    R1,
-    E1,
-    A1,
+    // Default `E` to `any` so `K` is not rejected while TS defers an inline `self` (e.g. `Effect.map(...)`)
+    E = any,
+    R = unknown,
+    const K extends Tags<E> | Arr.NonEmptyReadonlyArray<Tags<E>> = never,
+    R1 = unknown,
+    E1 = unknown,
+    A1 = unknown,
     A2 = unassigned,
     E2 = never,
     R2 = never
@@ -2808,6 +2975,12 @@ export const catchTag: {
  * The error type must have a readonly `_tag` field to use `catchTags`. This
  * field is used to identify and match errors.
  *
+ * **Gotchas**
+ *
+ * If the cause contains a defect, the handler is skipped and every typed error
+ * is converted to a defect, preserving reason order and interrupts. An
+ * interruption alongside a typed error does not prevent recovery.
+ *
  * **Example** (Handling multiple tagged errors)
  *
  * ```ts import.meta.vitest
@@ -2836,6 +3009,7 @@ export const catchTag: {
  * Effect.runSync(handled) // => "Network error: 503"
  * ```
  *
+ * @stability stable
  * @category error handling
  * @since 2.0.0
  */
@@ -2916,6 +3090,12 @@ export const catchTags: {
  * Use this to handle nested error causes without removing the parent error
  * from the error channel. The handler receives the unwrapped reason.
  *
+ * **Gotchas**
+ *
+ * If the cause contains a defect, the handler is skipped and every typed error
+ * is converted to a defect, preserving reason order and interrupts. An
+ * interruption alongside a typed error does not prevent recovery.
+ *
  * **Example** (Handling an error reason)
  *
  * ```ts import.meta.vitest
@@ -2949,6 +3129,7 @@ export const catchTags: {
  *
  * @see {@link catchReasons} for handling several nested reason tags
  *
+ * @stability stable
  * @category error handling
  * @since 4.0.0
  */
@@ -3010,8 +3191,32 @@ export const catchReason: {
   >
 } = internal.catchReason
 
+type RequiredCaseKeys<Cases> = {
+  [RK in keyof Cases & string]: {} extends Record<RK, 1> ? never
+    : [Cases] extends [Record<RK, (...args: Array<any>) => any>] ? RK
+    : never
+}[keyof Cases & string]
+
+type CaseReturn<Cases> = Cases extends unknown ? ReturnType<Extract<Cases[keyof Cases], (...args: Array<any>) => any>>
+  : never
+
+type UnhandledParent<E, K extends string, Handled extends string> = {} extends Record<K, 1> ? ExtractTag<E, K>
+  : IsUnion<K> extends true ? ExtractTag<E, K>
+  : ExtractTag<E, K> extends infer P
+    ? P extends { readonly reason: { readonly _tag: string } } ? [ExcludeReason<P, Handled>] extends [never] ? never : P
+    : P
+  : never
+
 /**
  * Catches multiple reasons within a tagged error using an object of handlers.
+ *
+ * **Gotchas**
+ *
+ * If the cause contains a defect, the handler is skipped and every typed error
+ * is converted to a defect, preserving reason order and interrupts. An
+ * interruption alongside a typed error does not prevent recovery.
+ *
+ * Only own enumerable properties of `cases` are matched; inherited properties are ignored.
  *
  * **Example** (Handling multiple error reasons)
  *
@@ -3046,6 +3251,7 @@ export const catchReason: {
  * Effect.runSync(handled) // => "Quota exceeded: 100"
  * ```
  *
+ * @stability stable
  * @category error handling
  * @since 4.0.0
  */
@@ -3059,37 +3265,57 @@ export const catchReasons: {
         error: NarrowReason<ExtractTag<NoInfer<E>, K>, RK>
       ) => Effect<any, any, any>
     },
-    A2 = unassigned,
+    // `A2`, `E2` and `R2` are only for calls that pass explicit type arguments.
+    A2 = never,
     E2 = never,
-    R2 = never
+    R2 = never,
+    Ret extends Effect<any, any, any> = Effect<A2, E2, R2>
+  >(
+    errorTag: K,
+    cases: Cases,
+    orElse: (
+      reason: ExcludeReason<ExtractTag<NoInfer<E>, K>, RequiredCaseKeys<Cases>>,
+      error: OmitReason<ExtractTag<NoInfer<E>, K>, RequiredCaseKeys<Cases>>
+    ) => Ret
+  ): <A, R>(
+    self: Effect<A, E, R>
+  ) => Effect<
+    A | Success<Ret | CaseReturn<Cases>>,
+    | ExcludeTag<E, K>
+    | UnhandledParent<E, K, string>
+    | Error<Ret | CaseReturn<Cases>>,
+    R | Services<Ret | CaseReturn<Cases>>
+  >
+  <
+    K extends Tags<E>,
+    E,
+    Cases extends {
+      [RK in ReasonTags<ExtractTag<NoInfer<E>, K>>]+?: (
+        reason: ExtractReason<ExtractTag<NoInfer<E>, K>, RK>,
+        error: NarrowReason<ExtractTag<NoInfer<E>, K>, RK>
+      ) => Effect<any, any, any>
+    },
+    A2 = never,
+    E2 = never,
+    R2 = never,
+    Ret extends Effect<any, any, any> = Effect<A2, E2, R2>
   >(
     errorTag: K,
     cases: Cases,
     orElse?:
       | ((
-        reason: ExcludeReason<ExtractTag<NoInfer<E>, K>, Extract<keyof Cases, string>>,
-        error: OmitReason<ExtractTag<NoInfer<E>, K>, Extract<keyof Cases, string>>
-      ) => Effect<A2, E2, R2>)
+        reason: ExcludeReason<ExtractTag<NoInfer<E>, K>, RequiredCaseKeys<Cases>>,
+        error: OmitReason<ExtractTag<NoInfer<E>, K>, RequiredCaseKeys<Cases>>
+      ) => Ret)
       | undefined
   ): <A, R>(
     self: Effect<A, E, R>
   ) => Effect<
-    | A
-    | Exclude<A2, unassigned>
-    | {
-      [RK in keyof Cases]: Cases[RK] extends (...args: Array<any>) => Effect<infer A, any, any> ? A : never
-    }[keyof Cases],
+    A | Success<Ret | CaseReturn<Cases>>,
     | ExcludeTag<E, K>
-    | E2
-    | (A2 extends unassigned ? ExtractTag<E, K> : never)
-    | {
-      [RK in keyof Cases]: Cases[RK] extends (...args: Array<any>) => Effect<any, infer E, any> ? E : never
-    }[keyof Cases],
-    | R
-    | R2
-    | {
-      [RK in keyof Cases]: Cases[RK] extends (...args: Array<any>) => Effect<any, any, infer R> ? R : never
-    }[keyof Cases]
+    | UnhandledParent<E, K, RequiredCaseKeys<Cases>>
+    | Error<Ret | CaseReturn<Cases>>,
+    R | Services<Ret | CaseReturn<Cases>>
   >
   <
     A,
@@ -3102,36 +3328,56 @@ export const catchReasons: {
         error: NarrowReason<ExtractTag<E, K>, RK>
       ) => Effect<any, any, any>
     },
-    A2 = unassigned,
+    A2 = never,
     E2 = never,
-    R2 = never
+    R2 = never,
+    Ret extends Effect<any, any, any> = Effect<A2, E2, R2>
+  >(
+    self: Effect<A, E, R>,
+    errorTag: K,
+    cases: Cases,
+    orElse: (
+      reason: ExcludeReason<ExtractTag<NoInfer<E>, K>, RequiredCaseKeys<Cases>>,
+      error: OmitReason<ExtractTag<NoInfer<E>, K>, RequiredCaseKeys<Cases>>
+    ) => Ret
+  ): Effect<
+    A | Success<Ret | CaseReturn<Cases>>,
+    | ExcludeTag<E, K>
+    | UnhandledParent<E, K, string>
+    | Error<Ret | CaseReturn<Cases>>,
+    R | Services<Ret | CaseReturn<Cases>>
+  >
+  <
+    A,
+    E,
+    R,
+    K extends Tags<E>,
+    Cases extends {
+      [RK in ReasonTags<ExtractTag<E, K>>]+?: (
+        reason: ExtractReason<ExtractTag<E, K>, RK>,
+        error: NarrowReason<ExtractTag<E, K>, RK>
+      ) => Effect<any, any, any>
+    },
+    A2 = never,
+    E2 = never,
+    R2 = never,
+    Ret extends Effect<any, any, any> = Effect<A2, E2, R2>
   >(
     self: Effect<A, E, R>,
     errorTag: K,
     cases: Cases,
     orElse?:
       | ((
-        reason: ExcludeReason<ExtractTag<NoInfer<E>, K>, Extract<keyof Cases, string>>,
-        error: OmitReason<ExtractTag<NoInfer<E>, K>, Extract<keyof Cases, string>>
-      ) => Effect<A2, E2, R2>)
+        reason: ExcludeReason<ExtractTag<NoInfer<E>, K>, RequiredCaseKeys<Cases>>,
+        error: OmitReason<ExtractTag<NoInfer<E>, K>, RequiredCaseKeys<Cases>>
+      ) => Ret)
       | undefined
   ): Effect<
-    | A
-    | Exclude<A2, unassigned>
-    | {
-      [RK in keyof Cases]: Cases[RK] extends (...args: Array<any>) => Effect<infer A, any, any> ? A : never
-    }[keyof Cases],
+    A | Success<Ret | CaseReturn<Cases>>,
     | ExcludeTag<E, K>
-    | E2
-    | (A2 extends unassigned ? ExtractTag<E, K> : never)
-    | {
-      [RK in keyof Cases]: Cases[RK] extends (...args: Array<any>) => Effect<any, infer E, any> ? E : never
-    }[keyof Cases],
-    | R
-    | R2
-    | {
-      [RK in keyof Cases]: Cases[RK] extends (...args: Array<any>) => Effect<any, any, infer R> ? R : never
-    }[keyof Cases]
+    | UnhandledParent<E, K, RequiredCaseKeys<Cases>>
+    | Error<Ret | CaseReturn<Cases>>,
+    R | Services<Ret | CaseReturn<Cases>>
   >
 } = internal.catchReasons
 
@@ -3152,6 +3398,7 @@ export const catchReasons: {
  * @see {@link catchReason} for handling one nested reason tag
  * @see {@link catchReasons} for handling several nested reason tags
  *
+ * @stability stable
  * @category error handling
  * @since 4.0.0
  */
@@ -3190,6 +3437,7 @@ export type TagsWithReason<E> = {
  * Effect.runSync(Effect.flip(unwrapped))._tag // => "RateLimitError"
  * ```
  *
+ * @stability stable
  * @category error handling
  * @since 4.0.0
  */
@@ -3212,8 +3460,7 @@ export const unwrapReason: {
 } = internal.unwrapReason
 
 /**
- * Handles both recoverable and unrecoverable errors by providing a recovery
- * effect.
+ * Runs a recovery effect with the full cause of failure.
  *
  * **When to use**
  *
@@ -3223,7 +3470,15 @@ export const unwrapReason: {
  *
  * **Details**
  *
- * When to Recover from Defects:
+ * The handler can recover from an interruption in the cause, such as one from
+ * `Effect.interrupt` or from joining an interrupted fiber.
+ *
+ * Interruption of the fiber running `catchCause` is different. In an
+ * interruptible region, the handler is skipped and the fiber runs its cleanup
+ * before exiting. A handler in an uninterruptible region can handle an
+ * interruption delivered in an inner interruptible region. A pending request
+ * alone neither invokes that handler nor adds an interruption to an unrelated
+ * failure while the fiber remains uninterruptible.
  *
  * Defects are unexpected errors that typically shouldn't be recovered from, as
  * they often indicate serious issues. However, in some cases, such as
@@ -3252,6 +3507,7 @@ export const unwrapReason: {
  * output // => ["Caught defect", "Recovered from defect"]
  * ```
  *
+ * @stability stable
  * @category error handling
  * @since 4.0.0
  */
@@ -3283,6 +3539,12 @@ export const catchCause: {
  * they often indicate serious issues. In some cases, such as dynamically loaded
  * plugins, controlled recovery may be needed.
  *
+ * **Gotchas**
+ *
+ * `catchDefect` recovers any cause that contains a defect, including causes
+ * that also contain typed errors. Typed error handlers such as `catch` skip
+ * those causes, so defects always take precedence.
+ *
  * **Example** (Recovering from defects)
  *
  * ```ts import.meta.vitest
@@ -3305,6 +3567,7 @@ export const catchCause: {
  * output // => ["Caught defect: Unexpected error", "Recovered from defect"]
  * ```
  *
+ * @stability stable
  * @category error handling
  * @since 4.0.0
  */
@@ -3330,6 +3593,12 @@ export const catchDefect: {
  * Use a `Refinement` for type narrowing or a `Predicate` for simple boolean
  * matching. Non-matching errors re-fail with the original cause. Defects and
  * interrupts are not caught.
+ *
+ * **Gotchas**
+ *
+ * If the cause contains a defect, the handler is skipped and every typed error
+ * is converted to a defect, preserving reason order and interrupts. An
+ * interruption alongside a typed error does not prevent recovery.
  *
  * **Example** (Recovering when a predicate matches)
  *
@@ -3359,6 +3628,7 @@ export const catchDefect: {
  * Effect.runSync(Effect.all([recovered, recovered2])) // => ['missing:user-1', 'missing:user-1']
  * ```
  *
+ * @stability stable
  * @category error handling
  * @since 2.0.0
  */
@@ -3379,7 +3649,7 @@ export const catchIf: {
   ) => Effect<A | A2 | Exclude<A3, unassigned>, E2 | E3 | (A3 extends unassigned ? E : never), R | R2 | R3>
   <A, E, R, EB extends E, A2, E2, R2, A3 = unassigned, E3 = never, R3 = never>(
     self: Effect<A, E, R>,
-    refinement: Predicate.Refinement<E, EB>,
+    refinement: Predicate.Refinement<NoInfer<E>, EB>,
     f: (e: EB) => Effect<A2, E2, R2>,
     orElse?: ((e: Exclude<E, EB>) => Effect<A3, E3, R3>) | undefined
   ): Effect<A | A2 | Exclude<A3, unassigned>, E2 | E3 | (A3 extends unassigned ? Exclude<E, EB> : never), R | R2 | R3>
@@ -3407,11 +3677,18 @@ export const catchIf: {
  * `orElse` when provided. Without `orElse`, the original failure cause is
  * preserved.
  *
+ * **Gotchas**
+ *
+ * If the cause contains a defect, the handler is skipped and every typed error
+ * is converted to a defect, preserving reason order and interrupts. An
+ * interruption alongside a typed error does not prevent recovery.
+ *
  * @see {@link catchIf} for predicate-based recovery from typed errors
  * @see {@link catchTag} for recovering from a single tagged error
  * @see {@link catchTags} for recovering from several tagged errors
  * @see {@link catchCauseFilter} for filtering full causes instead of typed errors
  *
+ * @stability stable
  * @category error handling
  * @since 4.0.0
  */
@@ -3462,6 +3739,7 @@ export const catchFilter: {
  * @see {@link fromNullishOr} for converting nullish values into `NoSuchElementError`
  * @see {@link option} for converting any failure into `Option.none`
  *
+ * @stability stable
  * @category error handling
  * @since 4.0.0
  */
@@ -3481,6 +3759,9 @@ export const catchNoSuchElement: <A, E, R>(
  * This function allows you to conditionally catch and recover from failures
  * that match a specific predicate. This is useful when you want to handle
  * only certain types of errors while letting others propagate.
+ *
+ * The failure handler is skipped if the running fiber is interrupted in an
+ * interruptible region.
  *
  * **Example** (Recovering from selected causes)
  *
@@ -3509,6 +3790,7 @@ export const catchNoSuchElement: <A, E, R>(
  * @see {@link catchCauseFilter} for selecting full causes with a `Filter`
  * @see {@link catchIf} for predicate-based recovery from typed errors
  *
+ * @stability stable
  * @category error handling
  * @since 4.0.0
  */
@@ -3539,10 +3821,14 @@ export const catchCauseIf: {
  * receives the selected value and the original cause. When it fails, the effect
  * re-fails with the residual cause returned by the filter.
  *
+ * The failure handler is skipped if the running fiber is interrupted in an
+ * interruptible region.
+ *
  * @see {@link catchCauseIf} for predicate-based cause selection
  * @see {@link catchFilter} for filtering typed error values instead of full causes
  * @see {@link catchCause} for recovering from every cause without filtering
  *
+ * @stability stable
  * @category error handling
  * @since 4.0.0
  */
@@ -3571,6 +3857,9 @@ export const catchCauseFilter: {
  * Only the failure channel is transformed. The success channel and requirements
  * are preserved.
  *
+ * Maps every typed error in the cause, preserving defects, interrupts and
+ * reason order. Unlike typed recovery, mapping does not convert errors to defects.
+ *
  * **Example** (Transforming the error channel)
  *
  * ```ts import.meta.vitest
@@ -3594,6 +3883,7 @@ export const catchCauseFilter: {
  * @see {@link map} for a version that operates on the success channel.
  * @see {@link mapBoth} for a version that operates on both channels.
  *
+ * @stability stable
  * @category error handling
  * @since 2.0.0
  */
@@ -3616,6 +3906,9 @@ export const mapError: {
  * and one for the success channel. You can use it when you want to modify both
  * the error and the success values without altering the overall success or
  * failure status of the effect.
+ *
+ * Maps every typed error in the cause, preserving defects, interrupts and
+ * reason order. Unlike typed recovery, mapping does not convert errors to defects.
  *
  * **Example** (Transforming success and failure channels)
  *
@@ -3640,6 +3933,7 @@ export const mapError: {
  * @see {@link map} for a version that operates on the success channel.
  * @see {@link mapError} for a version that operates on the error channel.
  *
+ * @stability stable
  * @category mapping
  * @since 2.0.0
  */
@@ -3681,6 +3975,7 @@ export const mapBoth: {
  * Effect.runSyncExit(program) // => Exit.die(new DivideByZeroError())
  * ```
  *
+ * @stability stable
  * @category error handling
  * @since 2.0.0
  */
@@ -3715,6 +4010,7 @@ export const orDie: <A, E, R>(self: Effect<A, E, R>) => Effect<A, never, R> = in
  * output // => ["expected error: NetworkError", Exit.fail("NetworkError")]
  * ```
  *
+ * @stability stable
  * @category error handling
  * @since 2.0.0
  */
@@ -3762,6 +4058,7 @@ export const tapError: {
  * output // => ["expected error: 504", Exit.fail(new NetworkError({ statusCode: 504 }))]
  * ```
  *
+ * @stability stable
  * @category error handling
  * @since 2.0.0
  */
@@ -3800,6 +4097,9 @@ export const tapErrorTag: {
  * the operation succeeds, the original cause is preserved. If the operation
  * fails, its error is also represented in the returned effect.
  *
+ * The observer is skipped if the running fiber is interrupted in an
+ * interruptible region.
+ *
  * **Example** (Observing full failure causes)
  *
  * ```ts import.meta.vitest
@@ -3817,6 +4117,9 @@ export const tapErrorTag: {
  * output // => ["Logging cause: Something went wrong", Exit.fail("Something went wrong")]
  * ```
  *
+ * @see {@link catchCause} for fiber interruption versus interruption in a cause
+ *
+ * @stability stable
  * @category error handling
  * @since 4.0.0
  */
@@ -3839,6 +4142,9 @@ export const tapCause: {
  * the cause matches a specific predicate. This is useful for conditional logging,
  * monitoring, or other side effects based on the type of failure.
  *
+ * The observer is skipped if the running fiber is interrupted in an
+ * interruptible region.
+ *
  * **Example** (Observing selected failure causes)
  *
  * ```ts import.meta.vitest
@@ -3858,6 +4164,9 @@ export const tapCause: {
  * output // => ["Logging failure cause: Network timeout", Exit.fail("Network timeout")]
  * ```
  *
+ * @see {@link catchCause} for fiber interruption versus interruption in a cause
+ *
+ * @stability stable
  * @category error handling
  * @since 4.0.0
  */
@@ -3888,10 +4197,15 @@ export const tapCauseIf: {
  * original cause. A failed filter result skips the side effect and preserves the
  * original cause.
  *
+ * The observer is skipped if the running fiber is interrupted in an
+ * interruptible region.
+ *
+ * @see {@link catchCause} for fiber interruption versus interruption in a cause
  * @see {@link tapCauseIf} for selecting causes with a boolean predicate
  * @see {@link tapCause} for observing every failure cause
  * @see {@link catchCauseFilter} for recovering from selected causes instead of only observing them
  *
+ * @stability stable
  * @category error handling
  * @since 4.0.0
  */
@@ -3938,6 +4252,7 @@ export const tapCauseFilter: {
  * output // => ["defect: Something went wrong", Exit.die("Something went wrong")]
  * ```
  *
+ * @stability stable
  * @category error handling
  * @since 2.0.0
  */
@@ -3976,6 +4291,7 @@ export const tapDefect: {
  * output // => ["Attempt 1", "Attempt 2", "Attempt 3", "Ready"]
  * ```
  *
+ * @stability stable
  * @category repetition
  * @since 2.0.0
  */
@@ -3988,6 +4304,7 @@ export const eventually: <A, E, R>(self: Effect<A, E, R>) => Effect<A, never, R>
 /**
  * Type helpers for retrying effects.
  *
+ * @stability stable
  * @category error handling
  * @since 2.0.0
  */
@@ -4050,13 +4367,17 @@ export declare namespace Retry {
  * succeeds, the returned effect succeeds with that value. If the policy stops
  * while the effect is still failing, the last failure is propagated.
  *
+ * Scheduled delays use the context's `Clock`.
+ *
  * **Gotchas**
  *
  * The source effect is always evaluated once before any retry policy is
  * applied. For example, `Schedule.recurs(3)` allows up to three retries after
  * the initial attempt.
  *
- * Defects and interruptions are not retried.
+ * Defects take precedence over typed errors. A failure whose cause contains a
+ * defect is not retried and is propagated with every typed error converted to a
+ * defect. A typed error alongside an interruption is retried.
  *
  * **Example** (Retrying with a schedule)
  *
@@ -4083,6 +4404,7 @@ export declare namespace Retry {
  *
  * @see {@link retryOrElse} for a version that allows you to run a fallback.
  * @see {@link repeat} if your retry condition is based on successful outcomes rather than errors.
+ * @stability stable
  * @category error handling
  * @since 2.0.0
  */
@@ -4125,6 +4447,16 @@ export const retry: {
  * If the retries are exhausted and the effect still fails, it runs a fallback
  * effect instead.
  *
+ * Scheduled delays use the context's `Clock`.
+ *
+ * **Gotchas**
+ *
+ * Defects take precedence over typed errors. A failure whose cause contains a
+ * defect is not retried and is propagated with every typed error converted to a
+ * defect. A typed error alongside an interruption is retried. When the cause
+ * contains a defect, `orElse` does not run.
+ * This applies to source failures only; policy failures propagate unchanged.
+ *
  * **Example** (Falling back after retries are exhausted)
  *
  * ```ts import.meta.vitest
@@ -4159,6 +4491,7 @@ export const retry: {
  * ```
  *
  * @see {@link retry} for a version that does not run a fallback effect.
+ * @stability stable
  * @category error handling
  * @since 2.0.0
  */
@@ -4180,8 +4513,11 @@ export const retryOrElse: {
  * **Details**
  *
  * Use `sandbox` when downstream error handling needs to distinguish typed
- * failures, defects, and interruptions. Use `unsandbox` to restore the original
- * typed error channel after cause-level handling.
+ * failures, defects, and interruptions. Use `Effect.catch(Effect.failCause)` to
+ * restore the original typed error channel after cause-level handling.
+ *
+ * Interrupting the running fiber in an interruptible region bypasses the
+ * error channel.
  *
  * **Example** (Exposing failures as causes)
  *
@@ -4199,6 +4535,9 @@ export const retryOrElse: {
  * Effect.runSync(program) // => "Caught cause: Something went wrong"
  * ```
  *
+ * @see {@link catchCause} for fiber interruption versus interruption in a cause
+ *
+ * @stability stable
  * @category error handling
  * @since 2.0.0
  */
@@ -4218,6 +4557,16 @@ export const sandbox: <A, E, R>(
  *
  * Use the `log` option to emit the full {@link Cause} when the effect fails,
  * and `message` to prepend a custom log message.
+ * Set `log: "Unhandled"` to read `References.UnhandledLogLevel` when the
+ * failure occurs; `undefined` disables logging. Minimum log level filtering
+ * still applies.
+ *
+ * **Gotchas**
+ *
+ * Defects take precedence over typed errors. If the cause also contains a
+ * defect, the failure is not ignored and is propagated with every typed error
+ * converted to a defect. An interruption alongside a typed error does not
+ * prevent the error from being ignored.
  *
  * **Example** (Discarding success and failure values)
  *
@@ -4245,21 +4594,22 @@ export const sandbox: <A, E, R>(
  * Effect.runSync(program) // => undefined
  * ```
  *
+ * @stability stable
  * @category error handling
  * @since 2.0.0
  */
 export const ignore: <
   Arg extends Effect<any, any, any> | {
-    readonly log?: boolean | Severity | undefined
+    readonly log?: boolean | Severity | "Unhandled" | undefined
     readonly message?: string | undefined
   } | undefined = {
-    readonly log?: boolean | Severity | undefined
+    readonly log?: boolean | Severity | "Unhandled" | undefined
     readonly message?: string | undefined
   }
 >(
   effectOrOptions?: Arg,
   options?: {
-    readonly log?: boolean | Severity | undefined
+    readonly log?: boolean | Severity | "Unhandled" | undefined
     readonly message?: string | undefined
   } | undefined
 ) => [Arg] extends [Effect<infer _A, infer _E, infer _R>] ? Effect<void, never, _R>
@@ -4277,6 +4627,9 @@ export const ignore: <
  *
  * Use the `log` option to emit the full {@link Cause} when the effect fails,
  * and `message` to prepend a custom log message.
+ * Set `log: "Unhandled"` to read `References.UnhandledLogLevel` when the
+ * failure occurs; `undefined` disables logging. Minimum log level filtering
+ * still applies.
  *
  * **Example** (Ignoring failures and logging causes)
  *
@@ -4289,21 +4642,22 @@ export const ignore: <
  * Effect.runSync(program) // => undefined
  * ```
  *
+ * @stability stable
  * @category error handling
  * @since 4.0.0
  */
 export const ignoreCause: <
   Arg extends Effect<any, any, any> | {
-    readonly log?: boolean | Severity | undefined
+    readonly log?: boolean | Severity | "Unhandled" | undefined
     readonly message?: string | undefined
   } | undefined = {
-    readonly log?: boolean | Severity | undefined
+    readonly log?: boolean | Severity | "Unhandled" | undefined
     readonly message?: string | undefined
   }
 >(
   effectOrOptions?: Arg,
   options?: {
-    readonly log?: boolean | Severity | undefined
+    readonly log?: boolean | Severity | "Unhandled" | undefined
     readonly message?: string | undefined
   } | undefined
 ) => [Arg] extends [Effect<infer _A, infer _E, infer _R>] ? Effect<void, never, _R>
@@ -4381,6 +4735,7 @@ export const ignoreCause: <
  * events // => ["AttemptStart:0", "AttemptFailure:0", "AttemptStart:1", "AttemptSuccess:1"]
  * ```
  *
+ * @stability unstable
  * @category error handling
  * @since 3.16.0
  */
@@ -4410,6 +4765,7 @@ export const withExecutionPlan: {
  * If the `defectsOnly` option is set to `true`, only defects (unrecoverable
  * errors) will be reported, while regular failures will be ignored.
  *
+ * @stability unstable
  * @category error handling
  * @since 4.0.0
  */
@@ -4439,6 +4795,12 @@ export const withErrorReporting: <
  *
  * Defects and interruptions are not recovered by this operator.
  *
+ * **Gotchas**
+ *
+ * If the cause contains a defect, the handler is skipped and every typed error
+ * is converted to a defect, preserving reason order and interrupts. An
+ * interruption alongside a typed error does not prevent recovery.
+ *
  * **Example** (Replacing failures with a value)
  *
  * ```ts import.meta.vitest
@@ -4459,6 +4821,7 @@ export const withErrorReporting: <
  * Effect.runSyncExit(program) // => Exit.succeed(0)
  * ```
  *
+ * @stability stable
  * @category error handling
  * @since 2.0.0
  */
@@ -4512,6 +4875,7 @@ export const orElseSucceed: {
  * Effect.runSync(program) // => "secondary result"
  * ```
  *
+ * @stability stable
  * @category error handling
  * @since 2.0.0
  */
@@ -4536,13 +4900,24 @@ export const firstSuccessOf: <Eff extends Effect<any, any, any>>(
  *
  * The `timeout` function allows you to specify a time limit for an
  * effect's execution. If the effect does not complete within the given time, a
- * `TimeoutError` is raised. This can be useful for controlling how long your
- * program waits for a task to finish, ensuring that it doesn't hang
- * indefinitely if the task takes too long.
+ * `TimeoutError` is raised after the source fiber finishes its cleanup.
+ *
+ * Any contender the timeout starts (source or timer) is initially
+ * interruptible, even when the timeout runs in an uninterruptible region. The
+ * timer uses the context's `Clock`.
  *
  * **Gotchas**
  *
- * If the timeout wins, the source effect is interrupted.
+ * If the timeout wins, the source is interrupted and the returned effect waits
+ * for the source fiber to finish, including its finalizers. The duration
+ * determines when interruption is requested, not a deadline for completion.
+ * If the source enters its own uninterruptible region, completion can be
+ * delayed until that region finishes. The eventual source result is
+ * discarded and the timeout failure is still returned.
+ *
+ * Waiting for fiber cleanup does not ensure external work stops: a Promise
+ * can keep running unless the operation honors cancellation. Fibers started
+ * with `forkDetach` are not awaited.
  *
  * **Example** (Failing when work takes too long)
  *
@@ -4557,6 +4932,7 @@ export const firstSuccessOf: <Eff extends Effect<any, any, any>>(
  * @see {@link timeoutOption} for returning `Option.none` on timeout.
  * @see {@link timeoutOrElse} for a version that allows specifying both success and timeout handlers.
  *
+ * @stability stable
  * @category delays & timeouts
  * @since 2.0.0
  */
@@ -4585,6 +4961,23 @@ export const timeout: {
  * interrupted and the returned effect succeeds with `Option.none`. If the
  * source effect fails before the timeout, that failure is preserved.
  *
+ * Any contender the timeout starts (source or timer) is initially
+ * interruptible, even when the timeout runs in an uninterruptible region. The
+ * timer uses the context's `Clock`.
+ *
+ * **Gotchas**
+ *
+ * If the timeout wins, the source is interrupted and the returned effect waits
+ * for the source fiber to finish, including its finalizers. The duration
+ * determines when interruption is requested, not a deadline for completion.
+ * If the source enters its own uninterruptible region, completion can be
+ * delayed until that region finishes. The eventual source result is
+ * discarded and the timeout still produces `Option.none`.
+ *
+ * Waiting for fiber cleanup does not ensure external work stops: a Promise
+ * can keep running unless the operation honors cancellation. Fibers started
+ * with `forkDetach` are not awaited.
+ *
  * **Example** (Returning None on timeout)
  *
  * ```ts import.meta.vitest
@@ -4597,6 +4990,7 @@ export const timeout: {
  * @see {@link timeout} for a version that raises a `TimeoutError`.
  * @see {@link timeoutOrElse} for a version that allows specifying both success and timeout handlers.
  *
+ * @stability stable
  * @category delays & timeouts
  * @since 3.1.0
  */
@@ -4612,7 +5006,26 @@ export const timeoutOption: {
 
 /**
  * Applies a timeout to an effect, lazily evaluating `orElse` after interrupting
- * the source if the timeout is reached.
+ * the source and waiting for its cleanup if the timeout is reached.
+ *
+ * **Details**
+ *
+ * Any contender the timeout starts (source or timer) is initially
+ * interruptible, even when the timeout runs in an uninterruptible region. The
+ * timer uses the context's `Clock`.
+ *
+ * **Gotchas**
+ *
+ * If the timeout wins, the source is interrupted and the returned effect waits
+ * for the source fiber to finish, including its finalizers. The duration
+ * determines when interruption is requested, not a deadline for completion.
+ * If the source enters its own uninterruptible region, completion can be
+ * delayed until that region finishes. The eventual source result is
+ * discarded and the timeout still selects `orElse`.
+ *
+ * Waiting for fiber cleanup does not ensure external work stops: a Promise
+ * can keep running unless the operation honors cancellation. Fibers started
+ * with `forkDetach` are not awaited.
  *
  * **Example** (Falling back on timeout)
  *
@@ -4634,6 +5047,7 @@ export const timeoutOption: {
  * @see {@link timeout} for failing with a `TimeoutError`.
  * @see {@link timeoutOption} for returning `Option.none` on timeout.
  *
+ * @stability stable
  * @category delays & timeouts
  * @since 4.0.0
  */
@@ -4652,8 +5066,8 @@ export const timeoutOrElse: {
 } = internal.timeoutOrElse
 
 /**
- * Returns an effect that is delayed from this effect by the specified
- * `Duration`.
+ * Delays the start of an effect by the specified duration using the context's
+ * `Clock`.
  *
  * **Example** (Delaying an effect)
  *
@@ -4667,6 +5081,8 @@ export const timeoutOrElse: {
  * output // => ["Delayed message"]
  * ```
  *
+ * @see {@link sleep} for waiting with the current clock
+ * @stability stable
  * @category delays & timeouts
  * @since 2.0.0
  */
@@ -4682,7 +5098,7 @@ export const delay: {
 
 /**
  * Returns an effect that suspends the current fiber for the specified duration
- * without blocking a JavaScript thread.
+ * using the context's `Clock`, without blocking a JavaScript thread.
  *
  * **Example** (Pausing without blocking)
  *
@@ -4700,6 +5116,7 @@ export const delay: {
  * output // => ["Start", "End"]
  * ```
  *
+ * @stability stable
  * @category delays & timeouts
  * @since 2.0.0
  */
@@ -4726,6 +5143,7 @@ export const sleep: (duration: Duration.Input) => Effect<void> = internal.sleep
  * Effect.runSync(program) // => "ok"
  * ```
  *
+ * @stability stable
  * @category delays & timeouts
  * @since 2.0.0
  */
@@ -4747,9 +5165,24 @@ export const timed: <A, E, R>(self: Effect<A, E, R>) => Effect<[duration: Durati
  * **Details**
  *
  * Early failures do not finish the race; `raceAll` keeps waiting until one
- * effect succeeds or every effect has failed. When one effect succeeds, the
- * remaining effects are interrupted. If every effect fails, the returned effect
- * fails with a cause containing the collected failure reasons.
+ * effect succeeds or every effect has failed. If one succeeds, any
+ * still-running contenders are interrupted. If every effect fails, the
+ * returned effect fails with a cause containing the collected failure reasons.
+ *
+ * Any contender the race starts is initially interruptible, even when the race
+ * runs in an uninterruptible region.
+ *
+ * The returned effect completes only after the interrupted participants have
+ * finished, including their finalizers.
+ *
+ * **Gotchas**
+ *
+ * If a losing effect enters its own uninterruptible region, the race waits
+ * for that region to finish. The losing result is discarded.
+ *
+ * Waiting for fiber cleanup does not ensure external work stops: a Promise
+ * can keep running unless the operation honors cancellation. Fibers started
+ * with `forkDetach` are not awaited.
  *
  * **Example** (Racing many effects)
  *
@@ -4764,6 +5197,7 @@ export const timed: <A, E, R>(self: Effect<A, E, R>) => Effect<[duration: Durati
  * ```
  *
  * @see {@link race} for a version that handles only two effects.
+ * @stability stable
  * @category racing
  * @since 2.0.0
  */
@@ -4784,9 +5218,24 @@ export const raceAll: <Eff extends Effect<any, any, any>>(
  *
  * **Details**
  *
- * After the first effect completes, all remaining effects are interrupted. Use
- * `raceAll` when early failures should be ignored until a success occurs or
- * all effects fail.
+ * The race requests interruption of any still-running losers. Use `raceAll`
+ * when early failures should be ignored until a success occurs or all effects
+ * fail.
+ *
+ * Any contender the race starts is initially interruptible, even when the race
+ * runs in an uninterruptible region.
+ *
+ * The returned effect completes only after the interrupted participants have
+ * finished, including their finalizers.
+ *
+ * **Gotchas**
+ *
+ * If a losing effect enters its own uninterruptible region, the race waits
+ * for that region to finish. The losing result is discarded.
+ *
+ * Waiting for fiber cleanup does not ensure external work stops: a Promise
+ * can keep running unless the operation honors cancellation. Fibers started
+ * with `forkDetach` are not awaited.
  *
  * **Example** (Taking the first settled result)
  *
@@ -4800,6 +5249,7 @@ export const raceAll: <Eff extends Effect<any, any, any>>(
  * await Effect.runPromise(Effect.flip(raced)) // => "First failed"
  * ```
  *
+ * @stability stable
  * @category racing
  * @since 4.0.0
  */
@@ -4819,8 +5269,23 @@ export const raceAllFirst: <Eff extends Effect<any, any, any>>(
  *
  * **Details**
  *
- * If one effect succeeds, the other is interrupted and `onWinner` can observe the
- * winning fiber. If both fail, the race fails.
+ * If one effect succeeds, `onWinner` can observe the winning fiber. The other
+ * effect is interrupted if it is still running. If both fail, the race fails.
+ *
+ * Any contender the race starts is initially interruptible, even when the race
+ * runs in an uninterruptible region.
+ *
+ * The returned effect completes only after the interrupted participants have
+ * finished, including their finalizers.
+ *
+ * **Gotchas**
+ *
+ * If a losing effect enters its own uninterruptible region, the race waits
+ * for that region to finish. The losing result is discarded.
+ *
+ * Waiting for fiber cleanup does not ensure external work stops: a Promise
+ * can keep running unless the operation honors cancellation. Fibers started
+ * with `forkDetach` are not awaited.
  *
  * **Example** (Racing two effects)
  *
@@ -4840,6 +5305,7 @@ export const raceAllFirst: <Eff extends Effect<any, any, any>>(
  * output // => ["winner: slow-success"]
  * ```
  *
+ * @stability stable
  * @category racing
  * @since 2.0.0
  */
@@ -4869,12 +5335,27 @@ export const race: {
  *
  * **When to use**
  *
- * Use when any completion, including failure, should decide the race and
- * interrupt the losing effect.
+ * Use when any completion, including failure, should decide the race.
  *
  * **Details**
  *
- * The losing effect is interrupted, and `onWinner` can observe the winning fiber.
+ * The losing effect is interrupted if it is still running. `onWinner` can
+ * observe the winning fiber.
+ *
+ * Any contender the race starts is initially interruptible, even when the race
+ * runs in an uninterruptible region.
+ *
+ * The returned effect completes only after the interrupted participants have
+ * finished, including their finalizers.
+ *
+ * **Gotchas**
+ *
+ * If a losing effect enters its own uninterruptible region, the race waits
+ * for that region to finish. The losing result is discarded.
+ *
+ * Waiting for fiber cleanup does not ensure external work stops: a Promise
+ * can keep running unless the operation honors cancellation. Fibers started
+ * with `forkDetach` are not awaited.
  *
  * **Example** (Observing the winning fiber)
  *
@@ -4897,6 +5378,7 @@ export const race: {
  * output // => ["failed: fast-fail"]
  * ```
  *
+ * @stability stable
  * @category racing
  * @since 2.0.0
  */
@@ -4945,6 +5427,7 @@ export const raceFirst: {
  * output // => [[2, 4], [2, 3]]
  * ```
  *
+ * @stability stable
  * @category collecting
  * @since 2.0.0
  */
@@ -4990,6 +5473,7 @@ export const filter: {
  * @see {@link filter} for keeping original elements with a boolean predicate, refinement, or effectful predicate
  * @see {@link filterMapEffect} for using an effectful `Filter`
  *
+ * @stability stable
  * @category collecting
  * @since 2.0.0
  */
@@ -5024,6 +5508,7 @@ export const filterMap: {
  * @see {@link filterMap} for using a synchronous `Filter`
  * @see {@link filter} for keeping original elements with a predicate
  *
+ * @stability stable
  * @category collecting
  * @since 4.0.0
  */
@@ -5072,6 +5557,7 @@ export const filterMapEffect: {
  * Effect.runSync(filtered) // => "Number 5 is odd"
  * ```
  *
+ * @stability stable
  * @category filtering
  * @since 2.0.0
  */
@@ -5113,6 +5599,7 @@ export const filterOrElse: {
  * @see {@link filterOrElse} for using a predicate and fallback effect
  * @see {@link filterMapOrFail} for failing the effect when the filter fails
  *
+ * @stability stable
  * @category filtering
  * @since 4.0.0
  */
@@ -5155,6 +5642,7 @@ export const filterMapOrElse: {
  * Effect.runSync(Effect.flip(filtered)) // => "Expected even number, got 5"
  * ```
  *
+ * @stability stable
  * @category filtering
  * @since 2.0.0
  */
@@ -5210,6 +5698,7 @@ export const filterOrFail: {
  * @see {@link filterOrFail} for validating with a predicate instead of a `Filter`
  * @see {@link filterMap} for filtering and mapping iterable elements
  *
+ * @stability stable
  * @category filtering
  * @since 4.0.0
  */
@@ -5269,6 +5758,7 @@ export const filterMapOrFail: {
  * output // => ["Condition is true!", Option.some(undefined)]
  * ```
  *
+ * @stability stable
  * @category filtering
  * @since 2.0.0
  */
@@ -5302,6 +5792,12 @@ export const when: {
  * to process the result if the effect succeeds, or handle the error if the
  * effect fails.
  *
+ * **Gotchas**
+ *
+ * If the cause contains a defect, the handler is skipped and every typed error
+ * is converted to a defect, preserving reason order and interrupts. An
+ * interruption alongside a typed error does not prevent recovery.
+ *
  * **Example** (Matching success and failure values)
  *
  * ```ts import.meta.vitest
@@ -5333,6 +5829,7 @@ export const when: {
  * ```
  *
  * @see {@link matchEffect} if you need to perform side effects in the handlers.
+ * @stability stable
  * @category pattern matching
  * @since 2.0.0
  */
@@ -5366,6 +5863,12 @@ export const match: {
  * the handlers immediately without fiber scheduling. For unresolved effects,
  * it falls back to the regular `match` behavior.
  *
+ * **Gotchas**
+ *
+ * If the cause contains a defect, the handler is skipped and every typed error
+ * is converted to a defect, preserving reason order and interrupts. An
+ * interruption alongside a typed error does not prevent recovery.
+ *
  * **Example** (Pattern matching eagerly when possible)
  *
  * ```ts import.meta.vitest
@@ -5386,6 +5889,7 @@ export const match: {
  *
  * @see {@link match} for the non-eager version.
  * @see {@link matchEffect} if you need to perform side effects in the handlers.
+ * @stability stable
  * @category pattern matching
  * @since 4.0.0
  */
@@ -5416,6 +5920,9 @@ export const matchEager: {
  * The `matchCause` function allows you to handle failures with access to the
  * full cause of the failure within a fiber.
  *
+ * The failure handler is skipped if the running fiber is interrupted in an
+ * interruptible region.
+ *
  * **Example** (Matching on success or failure causes)
  *
  * ```ts import.meta.vitest
@@ -5431,9 +5938,11 @@ export const matchEager: {
  * Effect.runSync(program) // => "Failed: Something went wrong"
  * ```
  *
+ * @see {@link catchCause} for fiber interruption versus interruption in a cause
  * @see {@link matchCauseEffect} if you need to perform side effects in the
  * handlers.
  * @see {@link match} if you don't need to handle the cause of the failure.
+ * @stability stable
  * @category pattern matching
  * @since 2.0.0
  */
@@ -5465,6 +5974,9 @@ export const matchCause: {
  * effects by immediately applying the matching function instead of deferring it
  * through the effect pipeline.
  *
+ * Unless the effect is already an `Exit`, the failure handler is skipped if
+ * the running fiber is interrupted in an interruptible region.
+ *
  * **Example** (Eagerly matching already completed effects)
  *
  * ```ts import.meta.vitest
@@ -5477,6 +5989,9 @@ export const matchCause: {
  * Effect.runSync(handleResult) // => "Success: 42"
  * ```
  *
+ * @see {@link catchCause} for fiber interruption versus interruption in a cause
+ *
+ * @stability stable
  * @category pattern matching
  * @since 4.0.0
  */
@@ -5507,10 +6022,15 @@ export const matchCauseEager: {
  * If the effect is an `Exit`, the matching handler runs immediately; otherwise it behaves like
  * {@link matchCauseEffect}.
  *
+ * Unless the effect is already an `Exit`, the failure handler is skipped if
+ * the running fiber is interrupted in an interruptible region.
+ *
+ * @see {@link catchCause} for fiber interruption versus interruption in a cause
  * @see {@link matchCauseEffect} for the non-eager effectful variant
  * @see {@link matchCauseEager} for eager cause matching with pure handlers
  * @see {@link matchEffect} for effectful matching on typed failures instead of full causes
  *
+ * @stability stable
  * @category pattern matching
  * @since 4.0.0
  */
@@ -5547,6 +6067,9 @@ export const matchCauseEffectEager: {
  * you to respond accordingly while performing side effects (like logging or
  * other operations).
  *
+ * The failure handler is skipped if the running fiber is interrupted in an
+ * interruptible region.
+ *
  * **Example** (Effectfully matching on causes)
  *
  * ```ts import.meta.vitest
@@ -5582,9 +6105,11 @@ export const matchCauseEffectEager: {
  * output // => ["Handling error: Task failed", "recovered from error"]
  * ```
  *
+ * @see {@link catchCause} for fiber interruption versus interruption in a cause
  * @see {@link matchCause} if you don't need side effects and only want to handle the result or failure.
  * @see {@link matchEffect} if you don't need to handle the cause of the failure.
  *
+ * @stability stable
  * @category pattern matching
  * @since 2.0.0
  */
@@ -5615,6 +6140,12 @@ export const matchCauseEffect: {
  * Use `matchEffect` when either branch needs to return an `Effect`, such as
  * performing logging, recovery, notification, or other effectful work. The
  * returned effect succeeds or fails according to the handler that is run.
+ *
+ * **Gotchas**
+ *
+ * If the cause contains a defect, the handler is skipped and every typed error
+ * is converted to a defect, preserving reason order and interrupts. An
+ * interruption alongside a typed error does not prevent recovery.
  *
  * **Example** (Matching success and failure with effectful handlers)
  *
@@ -5649,6 +6180,7 @@ export const matchCauseEffect: {
  *
  * @see {@link match} if you don't need side effects and only want to handle the
  * result or failure.
+ * @stability stable
  * @category pattern matching
  * @since 2.0.0
  */
@@ -5692,6 +6224,7 @@ export const matchEffect: {
  * output // => [true]
  * ```
  *
+ * @stability stable
  * @category predicates
  * @since 2.0.0
  */
@@ -5722,6 +6255,7 @@ export const isFailure: <A, E, R>(self: Effect<A, E, R>) => Effect<boolean, neve
  * output // => ["ok: true", "failed: false"]
  * ```
  *
+ * @stability stable
  * @category predicates
  * @since 2.0.0
  */
@@ -5779,6 +6313,7 @@ export const isSuccess: <A, E, R>(self: Effect<A, E, R>) => Effect<boolean, neve
  * @see {@link contextWith} for deriving an effect from the complete context
  * @see {@link service} for reading one service from the context
  *
+ * @stability stable
  * @category accessors
  * @since 2.0.0
  */
@@ -5838,6 +6373,7 @@ export const context: <R = never>() => Effect<Context.Context<R>, never, R> = in
  * @see {@link context} for reading the complete context as a value
  * @see {@link service} for reading one service from the context
  *
+ * @stability stable
  * @category accessors
  * @since 2.0.0
  */
@@ -5846,9 +6382,9 @@ export const contextWith: <R, A, E, R2>(
 ) => Effect<A, E, R | R2> = internal.contextWith
 
 /**
- * Provides dependencies to an effect using layers or a context. Use `options.local`
- * to build the layer every time; by default, layers are shared between provide
- * calls.
+ * Provides dependencies to an effect using layers or a context. A layer already
+ * built by an enclosing `provide` or runtime is reused. Sibling `provide` calls
+ * build their own copies. Use `options.local` to build a fresh layer subtree.
  *
  * **Example** (Providing dependencies with a layer)
  *
@@ -5875,6 +6411,7 @@ export const contextWith: <R, A, E, R2>(
  * await Effect.runPromise(provided) // => "Result for: SELECT * FROM users"
  * ```
  *
+ * @stability stable
  * @category providing services
  * @since 2.0.0
  */
@@ -5966,6 +6503,7 @@ export const provide: {
  * output // => ["Querying database", "result"]
  * ```
  *
+ * @stability stable
  * @category providing services
  * @since 4.0.0
  */
@@ -6017,6 +6555,7 @@ export const provideContext: {
  * @see {@link provideContext} for partially satisfying an effect's context requirements.
  * @see {@link updateContext} for deriving the required context from the current one.
  *
+ * @stability stable
  * @category providing services
  * @since 4.0.0
  */
@@ -6050,6 +6589,7 @@ export const setContext: {
  * Effect.runSync(runnable) // => "Result for: SELECT * FROM users"
  * ```
  *
+ * @stability stable
  * @category accessors
  * @since 4.0.0
  */
@@ -6096,6 +6636,7 @@ export const service: <I, S>(service: Context.Key<I, S>) => Effect<S, never, I> 
  * output // => ["Service not available"]
  * ```
  *
+ * @stability stable
  * @category accessors
  * @since 2.0.0
  */
@@ -6140,6 +6681,7 @@ export const serviceOption: <I, S>(key: Context.Key<I, S>) => Effect<Option<S>> 
  * Effect.runSync(result) // => "Hello World!"
  * ```
  *
+ * @stability stable
  * @category providing services
  * @since 4.0.0
  */
@@ -6185,6 +6727,7 @@ export const updateContext: {
  * output // => ["Updated count: 1", 1]
  * ```
  *
+ * @stability stable
  * @category providing services
  * @since 2.0.0
  */
@@ -6256,6 +6799,7 @@ export const updateService: {
  *
  * @see {@link updateService} for updating a service only within a wrapped effect
  *
+ * @stability stable
  * @category providing services
  * @since 4.0.0
  */
@@ -6311,6 +6855,7 @@ export const updateServiceScoped: <I, A>(
  * @see {@link provide} for providing multiple layers to an effect.
  * @see {@link provideServiceEffect} for acquiring the service implementation effectfully.
  * @see {@link provideContext} for providing a complete context.
+ * @stability stable
  * @category providing services
  * @since 2.0.0
  */
@@ -6384,6 +6929,7 @@ export const provideService: {
  * output // => ["Establishing database connection...", "Database connected!", "Result for: SELECT * FROM users"]
  * ```
  *
+ * @stability stable
  * @category providing services
  * @since 2.0.0
  */
@@ -6429,6 +6975,7 @@ export const provideServiceEffect: {
  * output // => ["Got scope for resource management", "Acquiring resource", "Releasing resource", "resource"]
  * ```
  *
+ * @stability stable
  * @category resource management
  * @since 2.0.0
  */
@@ -6469,6 +7016,7 @@ export const scope: Effect<Scope, never, Scope> = internal.scope
  * output // => ["Acquiring resource", "Using resource", "Releasing resource"]
  * ```
  *
+ * @stability stable
  * @category resource management
  * @since 2.0.0
  */
@@ -6513,6 +7061,7 @@ export const scoped: <A, E, R>(
  * output // => ["Inside scoped context", "Acquiring resource", "Releasing resource", "Manual finalizer", "resource"]
  * ```
  *
+ * @stability stable
  * @category resource management
  * @since 3.11.0
  */
@@ -6530,9 +7079,10 @@ export const scopedWith: <A, E, R>(
  *
  * **Details**
  *
- * If acquisition succeeds, the release finalizer is added to the current scope
- * and is guaranteed to run when that scope closes. The finalizer receives the
- * `Exit` value used to close the scope.
+ * After successful acquisition, release is registered on the scope. If the
+ * scope is open, `Scope.close` runs it according to the scope's finalizer
+ * strategy and passes it the closing `Exit`. If the scope is already closed,
+ * release runs immediately with that `Exit`.
  *
  * By default, acquisition is protected by an uninterruptible region. Pass
  * `{ interruptible: true }` to allow the acquisition effect to be interrupted.
@@ -6582,6 +7132,7 @@ export const scopedWith: <A, E, R>(
  * @see {@link acquireDisposable} for resources that implement JavaScript disposal protocols
  * @see {@link acquireUseRelease} for bracketing acquire, use, and release in one effect
  *
+ * @stability stable
  * @category resource management
  * @since 2.0.0
  */
@@ -6636,6 +7187,7 @@ export const acquireRelease: <A, E, R, R2>(
  *
  * @see {@link acquireRelease} for resources that need an explicit finalizer
  *
+ * @stability stable
  * @category resource management
  * @since 4.0.0
  */
@@ -6661,8 +7213,12 @@ export const acquireDisposable: <A extends AsyncDisposable | Disposable, E, R>(
  *      and will be executed as long as the acquisition `Effect` value
  *      successfully acquires the resource.
  *
- * During the time period between the acquisition and release of the resource,
- * the `use` `Effect` value will be executed.
+ * `use` runs with the interruptibility of the surrounding region. In an
+ * interruptible region, it can be interrupted, and `release` receives an `Exit`
+ * whose cause contains the interruption. In an uninterruptible region, `use`
+ * runs to completion unless it explicitly restores interruptibility.
+ *
+ * The returned effect waits for release to finish, including when interrupted.
  *
  * If the `release` `Effect` value fails, then the entire `Effect` value will
  * fail, even if the `use` `Effect` value succeeds. If this fail-fast behavior
@@ -6714,6 +7270,7 @@ export const acquireDisposable: <A extends AsyncDisposable | Disposable, E, R>(
  *
  * @see {@link acquireRelease} for scoped resources whose use happens later
  *
+ * @stability stable
  * @category resource management
  * @since 2.0.0
  */
@@ -6732,8 +7289,9 @@ export const acquireUseRelease: <Resource, E, R, A, E2, R2, E3, R3>(
  *
  * **Details**
  *
- * The finalizer runs when the surrounding scope is closed and receives the
- * `Exit` value used to close the scope.
+ * If the scope is open, `Scope.close` runs the finalizer according to the
+ * scope's finalizer strategy and passes it the closing `Exit`. If the scope is
+ * already closed, the finalizer runs immediately with that `Exit`.
  *
  * **Example** (Registering scope finalizers)
  *
@@ -6766,6 +7324,7 @@ export const acquireUseRelease: <Resource, E, R, A, E2, R2, E3, R3>(
  * @see {@link acquireRelease} for resource acquisition with a release finalizer
  * @see {@link ensuring} for attaching a finalizer to one effect
  *
+ * @stability stable
  * @category resource management
  * @since 2.0.0
  */
@@ -6780,11 +7339,11 @@ export const addFinalizer: <R>(
  *
  * **Details**
  *
- * For use cases that need access to the effect's result, see `onExit`.
- *
  * Finalizers offer very powerful guarantees, but they are low-level, and
  * should generally not be used for releasing resources. For higher-level
  * logic built on `ensuring`, see the `acquireRelease` family of methods.
+ *
+ * Like {@link onExit} cleanup, the finalizer runs in an uninterruptible region.
  *
  * **Example** (Always running cleanup)
  *
@@ -6808,6 +7367,7 @@ export const addFinalizer: <R>(
  * output // => ["Task started", "Task completed", "Cleanup: This always runs!", 42]
  * ```
  *
+ * @stability stable
  * @category resource management
  * @since 2.0.0
  */
@@ -6845,6 +7405,7 @@ export const ensuring: {
  * output // => ["Cleanup on error: TaskError: Something went wrong", Exit.fail(error)]
  * ```
  *
+ * @stability stable
  * @category resource management
  * @since 2.0.0
  */
@@ -6861,6 +7422,10 @@ export const onError: {
 /**
  * Runs the finalizer only when this effect fails and the `Cause` matches the
  * provided predicate.
+ *
+ * **Details**
+ *
+ * Like {@link onExit} cleanup, the finalizer runs in an uninterruptible region.
  *
  * **Example** (Running cleanup for selected failures)
  *
@@ -6883,6 +7448,7 @@ export const onError: {
  * output // => ["Cause: boom", Exit.fail("boom")]
  * ```
  *
+ * @stability stable
  * @category resource management
  * @since 4.0.0
  */
@@ -6907,10 +7473,15 @@ export const onErrorIf: {
  * `Cause` is accepted or transformed by a `Filter`, and the finalizer needs the
  * filter's pass value plus the original cause.
  *
+ * **Details**
+ *
+ * Like {@link onExit} cleanup, the finalizer runs in an uninterruptible region.
+ *
  * @see {@link onError} for cleanup on every failure
  * @see {@link onErrorIf} for selecting failures with a boolean predicate
  * @see {@link onExitFilter} for selecting from every exit instead of only failures
  *
+ * @stability stable
  * @category resource management
  * @since 4.0.0
  */
@@ -6944,6 +7515,7 @@ export const onErrorFilter: {
  *
  * @see {@link onExit} for ordinary exit-aware cleanup whose finalizer always returns an effect
  *
+ * @stability stable
  * @category resource management
  * @since 4.0.0
  */
@@ -6960,6 +7532,15 @@ export const onExitPrimitive: <A, E, R, XE = never, XR = never>(
  * **Details**
  *
  * If both the effect and the cleanup function fail, the two causes are merged.
+ *
+ * Cleanup runs in an uninterruptible region. `Fiber.interrupt` waits for it
+ * to finish. Wrap a part of cleanup in `Effect.interruptible` to allow that
+ * part to be interrupted.
+ *
+ * **Gotchas**
+ *
+ * If interruption is already pending, a part of cleanup wrapped in
+ * `Effect.interruptible` is interrupted before it starts.
  *
  * **Example** (Observing every exit)
  *
@@ -6980,6 +7561,7 @@ export const onExitPrimitive: <A, E, R, XE = never, XR = never>(
  * output // => ["Task succeeded with: 42", 42]
  * ```
  *
+ * @stability stable
  * @category resource management
  * @since 2.0.0
  */
@@ -6996,6 +7578,10 @@ export const onExit: {
 /**
  * Runs the cleanup effect only when the `Exit` satisfies the provided
  * predicate.
+ *
+ * **Details**
+ *
+ * Like {@link onExit} cleanup, the finalizer runs in an uninterruptible region.
  *
  * **Example** (Observing selected exits)
  *
@@ -7016,6 +7602,7 @@ export const onExit: {
  * output // => ["Succeeded with: 42", 42]
  * ```
  *
+ * @stability stable
  * @category resource management
  * @since 4.0.0
  */
@@ -7045,10 +7632,13 @@ export const onExitIf: {
  * `Result.fail` skips cleanup, and `Result.succeed` runs cleanup with the
  * selected value and the original `Exit`.
  *
+ * Like {@link onExit} cleanup, the finalizer runs in an uninterruptible region.
+ *
  * @see {@link onExit} for cleanup on every exit
  * @see {@link onExitIf} for selecting exits with a boolean predicate
  * @see {@link onErrorFilter} for selecting only failure causes
  *
+ * @stability stable
  * @category resource management
  * @since 4.0.0
  */
@@ -7084,6 +7674,11 @@ export const onExitFilter: {
  * evaluations of the same effect will return the cached result without
  * re-executing the logic.
  *
+ * Concurrent callers share the pending computation, which is interrupted only
+ * once every caller waiting on it has been interrupted. Interrupted
+ * computations are never cached, so the next evaluation starts a fresh
+ * computation.
+ *
  * **Example** (Memoizing an effect until invalidated)
  *
  * ```ts import.meta.vitest
@@ -7115,6 +7710,7 @@ export const onExitFilter: {
  * time-to-live duration for the cached value.
  * @see {@link cachedInvalidateWithTTL} for a similar function that includes an
  * additional effect for manually invalidating the cached value.
+ * @stability stable
  * @category caching
  * @since 2.0.0
  */
@@ -7145,11 +7741,12 @@ export const cached: <A, E, R>(self: Effect<A, E, R>) => Effect<Effect<A, E, R>>
  * `Duration.Input`. The function runs once after each fresh computation,
  * including failures, so successes and failures can have different TTLs. It
  * does not run when the cache is created or when a cached result is reused.
- * The callback also receives interruption exits, which are cached for the
- * returned duration.
+ * Interrupted computations are never cached and do not call the function.
  *
  * The TTL starts when the computation completes. Concurrent callers share the
- * pending computation. A zero TTL expires immediately, and an infinite TTL
+ * pending computation, which is interrupted only once every caller waiting on
+ * it has been interrupted. The next evaluation then starts a fresh
+ * computation. A zero TTL expires immediately, and an infinite TTL
  * keeps the result indefinitely.
  *
  * **Example** (Memoizing an effect with TTL)
@@ -7200,6 +7797,7 @@ export const cached: <A, E, R>(self: Effect<A, E, R>) => Effect<Effect<A, E, R>>
  * indefinitely.
  * @see {@link cachedInvalidateWithTTL} for a similar function that includes an
  * additional effect for manually invalidating the cached value.
+ * @stability stable
  * @category caching
  * @since 2.0.0
  */
@@ -7218,8 +7816,8 @@ export const cachedWithTTL: {
 } = internal.cachedWithTTL
 
 /**
- * Creates a cached effect result for a specified duration and allows manual
- * invalidation before expiration.
+ * Creates a cached effect result for a fixed duration or a duration computed
+ * from its `Exit` and allows manual invalidation before expiration.
  *
  * **When to use**
  *
@@ -7272,12 +7870,22 @@ export const cachedWithTTL: {
  * indefinitely.
  * @see {@link cachedWithTTL} for a similar function that caches the result for
  * a specified duration but does not include an effect for manual invalidation.
+ * @stability stable
  * @category caching
  * @since 2.0.0
  */
 export const cachedInvalidateWithTTL: {
+  <A, E>(
+    timeToLive: (exit: Exit.Exit<A, E>) => Duration.Input
+  ): <R>(self: Effect<A, E, R>) => Effect<[Effect<A, E, R>, Effect<void>]>
   (timeToLive: Duration.Input): <A, E, R>(self: Effect<A, E, R>) => Effect<[Effect<A, E, R>, Effect<void>]>
-  <A, E, R>(self: Effect<A, E, R>, timeToLive: Duration.Input): Effect<[Effect<A, E, R>, Effect<void>]>
+  <A, E>(
+    timeToLive: Duration.Input | ((exit: Exit.Exit<A, E>) => Duration.Input)
+  ): <R>(self: Effect<A, E, R>) => Effect<[Effect<A, E, R>, Effect<void>]>
+  <A, E, R>(
+    self: Effect<A, E, R>,
+    timeToLive: Duration.Input | ((exit: Exit.Exit<A, E>) => Duration.Input)
+  ): Effect<[Effect<A, E, R>, Effect<void>]>
 } = internal.cachedInvalidateWithTTL
 
 // -----------------------------------------------------------------------------
@@ -7285,7 +7893,8 @@ export const cachedInvalidateWithTTL: {
 // -----------------------------------------------------------------------------
 
 /**
- * Returns an effect that is immediately interrupted.
+ * Fails with an `Interrupt` reason that names the current fiber. This does not
+ * request interruption of the fiber itself, so a cause handler can recover.
  *
  * **Example** (Creating an interrupted effect)
  *
@@ -7300,13 +7909,21 @@ export const cachedInvalidateWithTTL: {
  * Effect.runSyncExit(program)._tag // => "Failure"
  * ```
  *
+ * @see {@link catchCause} for recovering from an interruption in the cause
+ *
+ * @stability stable
  * @category interruption
  * @since 2.0.0
  */
 export const interrupt: Effect<never> = internal.interrupt
 
 /**
- * Returns a new effect that allows the effect to be interruptible.
+ * Runs an effect in an interruptible region.
+ *
+ * **Details**
+ *
+ * If interruption is pending when the fiber enters this region, it takes
+ * effect before the wrapped effect starts.
  *
  * **Example** (Allowing interruption)
  *
@@ -7319,6 +7936,9 @@ export const interrupt: Effect<never> = internal.interrupt
  * await Effect.runPromise(program) // => Option.none()
  * ```
  *
+ * @see {@link uninterruptible} for how regions defer interruption
+ *
+ * @stability stable
  * @category interruption
  * @since 2.0.0
  */
@@ -7328,6 +7948,10 @@ export const interruptible: <A, E, R>(
 
 /**
  * Runs the specified finalizer effect if this effect is interrupted.
+ *
+ * **Details**
+ *
+ * Like {@link onExit} cleanup, the finalizer runs in an uninterruptible region.
  *
  * **Example** (Running cleanup on interruption)
  *
@@ -7347,6 +7971,7 @@ export const interruptible: <A, E, R>(
  * output // => ["Task was interrupted, cleaning up..."]
  * ```
  *
+ * @stability stable
  * @category interruption
  * @since 2.0.0
  */
@@ -7361,7 +7986,13 @@ export const onInterrupt: {
 } = internal.onInterrupt
 
 /**
- * Returns a new effect that disables interruption for the given effect.
+ * Runs an effect in an uninterruptible region.
+ *
+ * **Details**
+ *
+ * An interruption request remains pending while the fiber is uninterruptible.
+ * It takes effect when the fiber returns to an interruptible region or enters
+ * one explicitly with `interruptible`.
  *
  * **Example** (Preventing interruption)
  *
@@ -7380,6 +8011,7 @@ export const onInterrupt: {
  * output // => ["Starting critical section...", "Critical section completed"]
  * ```
  *
+ * @stability stable
  * @category interruption
  * @since 2.0.0
  */
@@ -7390,6 +8022,12 @@ export const uninterruptible: <A, E, R>(
 /**
  * Disables interruption and provides a restore function to restore the
  * interruptible state within the effect.
+ *
+ * **Details**
+ *
+ * `restore(effect)` runs `effect` in the surrounding region. If that region
+ * was interruptible, a pending interruption takes effect before `effect`
+ * starts; if it was uninterruptible, the request remains pending.
  *
  * **Example** (Restoring interruption in protected regions)
  *
@@ -7415,6 +8053,9 @@ export const uninterruptible: <A, E, R>(
  * output // => ["Uninterruptible phase...", "Interruptible phase...", "Back to uninterruptible"]
  * ```
  *
+ * @see {@link uninterruptible} for how regions defer interruption
+ *
+ * @stability stable
  * @category interruption
  * @since 2.0.0
  */
@@ -7427,6 +8068,11 @@ export const uninterruptibleMask: <A, E, R>(
 /**
  * Runs an effect in an interruptible region while providing `restore` for
  * locally restoring the previous interruptibility.
+ *
+ * **Details**
+ *
+ * A pending interruption takes effect when the fiber enters the interruptible
+ * region. Otherwise, `restore` can run a section in the surrounding region.
  *
  * **Example** (Controlling interruptibility locally)
  *
@@ -7448,10 +8094,13 @@ export const uninterruptibleMask: <A, E, R>(
  *   })
  * )
  *
- * Effect.runSync(program)
+ * Effect.runSync(Effect.uninterruptible(program))
  * output // => ["Interruptible phase...", "Uninterruptible phase...", "Back to interruptible"]
  * ```
  *
+ * @see {@link uninterruptible} for how regions defer interruption
+ *
+ * @stability stable
  * @category interruption
  * @since 2.0.0
  */
@@ -7482,6 +8131,7 @@ export const interruptibleMask: <A, E, R>(
  *
  * @see {@link scoped} for binding resource lifetime to a scope
  *
+ * @stability stable
  * @category interruption
  * @since 4.0.0
  */
@@ -7494,6 +8144,7 @@ export const abortSignal: Effect<AbortSignal, never, Scope> = internal.abortSign
 /**
  * Type helpers for repeating effects.
  *
+ * @stability stable
  * @category repetition
  * @since 2.0.0
  */
@@ -7558,6 +8209,7 @@ export declare namespace Repeat {
  * await Effect.runPromise(program) // => Option.none()
  * ```
  *
+ * @stability stable
  * @category repetition
  * @since 2.0.0
  */
@@ -7593,9 +8245,7 @@ export const forever: <
  * If the effect succeeds, it is repeated according to the schedule. If it
  * fails, the repetition stops immediately, and the failure is returned.
  *
- * The schedule can also specify delays between repetitions, making it useful
- * for tasks like retrying operations with backoff, periodic execution, or
- * performing a series of dependent actions.
+ * Delays between repetitions use the context's `Clock`.
  *
  * You can combine schedules for more advanced repetition logic, such as adding
  * delays, limiting recursions, or dynamically adjusting based on the outcome of
@@ -7605,6 +8255,10 @@ export const forever: <
  *
  * The source effect is always evaluated once before the schedule is stepped.
  * The schedule controls additional repetitions, not the initial execution.
+ *
+ * If the effect or policy fails with a cause that contains a defect, the
+ * failure is propagated with every typed error converted to a defect.
+ * An interruption alongside a typed error does not block the typed error path.
  *
  * **Example** (Repeating successful effects with a schedule)
  *
@@ -7652,6 +8306,7 @@ export const forever: <
  * @see {@link retry} for failure-based repetition
  * @see {@link repeatOrElse} for fallback handling when repetition fails
  *
+ * @stability stable
  * @category repetition
  * @since 2.0.0
  */
@@ -7694,6 +8349,15 @@ export const repeat: {
  * otherwise it receives `None`. If the schedule completes normally, the
  * returned effect succeeds with the schedule's output.
  *
+ * Scheduled delays use the context's `Clock`.
+ *
+ * **Gotchas**
+ *
+ * Defects take precedence over typed errors from either the effect or policy.
+ * If the cause contains a defect, `orElse` does not run and every typed error
+ * is converted to a defect. An interruption alongside a typed error does not
+ * prevent `orElse` from running.
+ *
  * **Example** (Recovering after repetition stops)
  *
  * ```ts import.meta.vitest
@@ -7726,6 +8390,7 @@ export const repeat: {
  * output // => ["Attempt 1 failed", "Final failure: Error 1, after 0 attempts", 0]
  * ```
  *
+ * @stability stable
  * @category repetition
  * @since 2.0.0
  */
@@ -7756,6 +8421,7 @@ export const repeatOrElse: {
  * @see {@link all} for running the returned effects and collecting results
  * @see {@link replicateEffect} for repeating an effect and collecting results in one step with concurrency and discard options
  *
+ * @stability stable
  * @category repetition
  * @since 2.0.0
  */
@@ -7791,6 +8457,7 @@ export const replicate: {
  * output // => [[1, 1, 1]]
  * ```
  *
+ * @stability stable
  * @category repetition
  * @since 2.0.0
  */
@@ -7832,6 +8499,8 @@ export const replicateEffect: {
  * fails, and otherwise succeeds with the schedule output when the schedule
  * completes.
  *
+ * Scheduled delays use the context's `Clock`.
+ *
  * **Example** (Scheduling repeated execution)
  *
  * ```ts import.meta.vitest
@@ -7852,6 +8521,7 @@ export const replicateEffect: {
  * @see {@link scheduleFrom} for a variant that allows the schedule's decision
  * to depend on the result of this effect.
  *
+ * @stability stable
  * @category repetition
  * @since 2.0.0
  */
@@ -7880,6 +8550,8 @@ export const schedule: {
  * succeeds with the schedule output when the schedule completes and fails if
  * the effect or schedule fails.
  *
+ * Scheduled delays use the context's `Clock`.
+ *
  * **Example** (Scheduling from an initial value)
  *
  * ```ts import.meta.vitest
@@ -7903,6 +8575,7 @@ export const schedule: {
  * output // => ["Processing: 0", "Processing: 0", 2]
  * ```
  *
+ * @stability stable
  * @category repetition
  * @since 2.0.0
  */
@@ -7938,6 +8611,7 @@ export const scheduleFrom: {
  * Effect.runSync(program) // => "function"
  * ```
  *
+ * @stability stable
  * @category tracing
  * @since 2.0.0
  */
@@ -7959,6 +8633,7 @@ export const tracer: Effect<Tracer> = internal.tracer
  * Effect.runSync(program) // => "completed"
  * ```
  *
+ * @stability stable
  * @category tracing
  * @since 2.0.0
  */
@@ -7988,6 +8663,7 @@ export const withTracer: {
  * Effect.runSync(program) // => 42
  * ```
  *
+ * @stability stable
  * @category tracing
  * @since 2.0.0
  */
@@ -8012,6 +8688,7 @@ export const withTracerEnabled: {
  * Effect.runSync(program) // => 42
  * ```
  *
+ * @stability stable
  * @category tracing
  * @since 2.0.0
  */
@@ -8043,6 +8720,7 @@ export const withTracerTiming: {
  * Effect.runSync(Effect.all([annotated1, annotated2])) // => ['result', 'result']
  * ```
  *
+ * @stability stable
  * @category tracing
  * @since 2.0.0
  */
@@ -8068,6 +8746,11 @@ export const annotateSpans: {
 /**
  * Adds an annotation to the current span if available.
  *
+ * **Details**
+ *
+ * Does nothing when there is no current span or when the nearest parent span is
+ * an `ExternalSpan`.
+ *
  * **Example** (Annotating the current span)
  *
  * ```ts import.meta.vitest
@@ -8085,6 +8768,7 @@ export const annotateSpans: {
  * Effect.runSync(traced) // => "success"
  * ```
  *
+ * @stability stable
  * @category tracing
  * @since 2.0.0
  */
@@ -8098,8 +8782,9 @@ export const annotateCurrentSpan: {
  *
  * **Details**
  *
- * The effect fails with `NoSuchElementError` when there is no active local
- * `Span`.
+ * The effect fails with `NoSuchElementError` when there is no parent span or
+ * when the nearest parent span is an `ExternalSpan`. Use `currentParentSpan` to
+ * read either kind.
  *
  * **Example** (Reading the current span)
  *
@@ -8115,6 +8800,7 @@ export const annotateCurrentSpan: {
  * Effect.runSync(traced) // => "my-span"
  * ```
  *
+ * @stability stable
  * @category tracing
  * @since 2.0.0
  */
@@ -8145,6 +8831,7 @@ export const currentSpan: Effect<Span, Cause.NoSuchElementError> = internal.curr
  * Effect.runSync(traced) // => "Span"
  * ```
  *
+ * @stability stable
  * @category tracing
  * @since 2.0.0
  */
@@ -8171,6 +8858,7 @@ export const currentParentSpan: Effect<AnySpan, Cause.NoSuchElementError> = inte
  * Effect.runSync(program) // => { userId: '123', operation: 'data-processing' }
  * ```
  *
+ * @stability stable
  * @category tracing
  * @since 2.0.0
  */
@@ -8198,6 +8886,7 @@ export const spanAnnotations: Effect<Readonly<Record<string, unknown>>> = intern
  * Effect.runSync(program).length // => 0
  * ```
  *
+ * @stability stable
  * @category tracing
  * @since 2.0.0
  */
@@ -8247,6 +8936,7 @@ export const spanLinks: Effect<ReadonlyArray<SpanLink>> = internal.spanLinks
  * Effect.runSync(program).length // => 2
  * ```
  *
+ * @stability stable
  * @category tracing
  * @since 2.0.0
  */
@@ -8284,6 +8974,7 @@ export const linkSpans: {
  * Effect.runSync(program) // => "my-operation"
  * ```
  *
+ * @stability stable
  * @category tracing
  * @since 2.0.0
  */
@@ -8314,6 +9005,7 @@ export const makeSpan: (name: string, options?: SpanOptionsNoTrace) => Effect<Sp
  * Effect.runSync(program) // => "scoped-operation"
  * ```
  *
+ * @stability stable
  * @category tracing
  * @since 2.0.0
  */
@@ -8343,6 +9035,7 @@ export const makeSpanScoped: (
  * Effect.runSync(program) // => "user-operation: success"
  * ```
  *
+ * @stability stable
  * @category tracing
  * @since 2.0.0
  */
@@ -8367,6 +9060,7 @@ export const useSpan: {
  * Effect.runSync(traced) // => "result"
  * ```
  *
+ * @stability stable
  * @category tracing
  * @since 2.0.0
  */
@@ -8408,6 +9102,7 @@ export const withSpan: {
  * Effect.runSync(program) // => "completed"
  * ```
  *
+ * @stability stable
  * @category tracing
  * @since 2.0.0
  */
@@ -8442,6 +9137,7 @@ export const withSpanScoped: {
  * Effect.runSync(program) // => "completed"
  * ```
  *
+ * @stability stable
  * @category tracing
  * @since 2.0.0
  */
@@ -8492,6 +9188,7 @@ export const withParentSpan: {
  *
  * @see {@link requestUnsafe} for the low-level entry point when you already have a `Context` and need to enqueue outside an `Effect`
  *
+ * @stability stable
  * @category running
  * @since 2.0.0
  */
@@ -8519,6 +9216,7 @@ export const request: {
  *
  * @see {@link request} for the `Effect`-returning API used for normal request execution
  *
+ * @stability stable
  * @category unsafe
  * @since 4.0.0
  */
@@ -8536,17 +9234,15 @@ export const requestUnsafe: <A extends Request.Any>(
 // -----------------------------------------------------------------------------
 
 /**
- * Returns an effect that forks this effect into its own separate fiber,
- * returning the fiber immediately, without waiting for it to begin executing
- * the effect.
+ * Forks this effect into a child fiber and returns its handle.
  *
  * **Details**
  *
  * You can use the `forkChild` method whenever you want to execute an effect in a
  * new fiber, concurrently and without "blocking" the fiber executing other
  * effects. Using fibers can be tricky, so instead of using this method
- * directly, consider other higher-level methods, such as `raceWith`,
- * `zipPar`, and so forth.
+ * directly, consider higher-level methods such as `Effect.race`,
+ * `Effect.raceFirst`, or `Effect.all` with a concurrency option.
  *
  * The fiber returned by this method has methods to interrupt the fiber and to
  * wait for it to finish executing the effect. See `Fiber` for more
@@ -8557,6 +9253,18 @@ export const requestUnsafe: <A extends Request.Any>(
  * terminates, the child fiber will be terminated as well, ensuring that no
  * fibers leak. This behavior is called "auto supervision", and if this
  * behavior is not desired, you may use the `forkDetach` or `forkIn` methods.
+ *
+ * Fork options:
+ *
+ * - `startImmediately` defaults to `false`: the fork returns before the new
+ *   fiber runs, without promising a scheduler turn. With `true`, the fiber
+ *   runs synchronously until it suspends, yields, or completes before the fork
+ *   returns.
+ * - `uninterruptible` defaults to `false`, even in an uninterruptible caller.
+ *   With `true`, the fiber starts uninterruptible: `Fiber.interrupt` waits for
+ *   completion without replacing its result. Explicit `Effect.interruptible`
+ *   regions can still be interrupted. `"inherit"` copies the caller's
+ *   interruptibility at the fork.
  *
  * **Example** (Forking a child fiber)
  *
@@ -8574,6 +9282,7 @@ export const requestUnsafe: <A extends Request.Any>(
  * await Effect.runPromise(program) // => "result"
  * ```
  *
+ * @stability stable
  * @category forking
  * @since 4.0.0
  */
@@ -8598,6 +9307,33 @@ export const forkChild: <
  * Forks the effect in the specified scope. The fiber will be interrupted
  * when the scope is closed.
  *
+ * **Details**
+ *
+ * The scope owns the fiber, not the forker: it can outlive the forker's
+ * completion or interruption. Closing the scope from another fiber interrupts
+ * it and waits for completion, including finalizers.
+ *
+ * Forking and registration are interruption-safe: interrupting the forker
+ * cannot leave the new fiber outside the scope. If the scope is already
+ * closed, the effect is not started and the returned fiber is interrupted.
+ *
+ * Fork options:
+ *
+ * - `startImmediately` defaults to `false`: the fork returns before the new
+ *   fiber runs, without promising a scheduler turn. With `true`, the fiber
+ *   runs synchronously until it suspends, yields, or completes before the fork
+ *   returns.
+ * - `uninterruptible` defaults to `false`, even in an uninterruptible caller.
+ *   With `true`, the fiber starts uninterruptible: `Fiber.interrupt` waits for
+ *   completion without replacing its result. Explicit `Effect.interruptible`
+ *   regions can still be interrupted. `"inherit"` copies the caller's
+ *   interruptibility at the fork.
+ *
+ * **Gotchas**
+ *
+ * A fiber that closes its own scope is not interrupted or awaited by that
+ * close. An uninterruptible fiber can delay scope closure.
+ *
  * **Example** (Forking into a supplied scope)
  *
  * ```ts import.meta.vitest
@@ -8617,6 +9353,7 @@ export const forkChild: <
  * await Effect.runPromise(program) // => "done"
  * ```
  *
+ * @stability stable
  * @category forking
  * @since 2.0.0
  */
@@ -8641,6 +9378,33 @@ export const forkIn: {
 /**
  * Forks the fiber in a `Scope`, interrupting it when the scope is closed.
  *
+ * **Details**
+ *
+ * The scope owns the fiber, not the forker: it can outlive the forker's
+ * completion or interruption. Closing the scope from another fiber interrupts
+ * it and waits for completion, including finalizers.
+ *
+ * Forking and registration are interruption-safe: interrupting the forker
+ * cannot leave the new fiber outside the scope. If the scope is already
+ * closed, the effect is not started and the returned fiber is interrupted.
+ *
+ * Fork options:
+ *
+ * - `startImmediately` defaults to `false`: the fork returns before the new
+ *   fiber runs, without promising a scheduler turn. With `true`, the fiber
+ *   runs synchronously until it suspends, yields, or completes before the fork
+ *   returns.
+ * - `uninterruptible` defaults to `false`, even in an uninterruptible caller.
+ *   With `true`, the fiber starts uninterruptible: `Fiber.interrupt` waits for
+ *   completion without replacing its result. Explicit `Effect.interruptible`
+ *   regions can still be interrupted. `"inherit"` copies the caller's
+ *   interruptibility at the fork.
+ *
+ * **Gotchas**
+ *
+ * A fiber that closes its own scope is not interrupted or awaited by that
+ * close. An uninterruptible fiber can delay scope closure.
+ *
  * **Example** (Forking into the current scope)
  *
  * ```ts import.meta.vitest
@@ -8660,6 +9424,7 @@ export const forkIn: {
  * await Effect.runPromise(program) // => "scope completed"
  * ```
  *
+ * @stability stable
  * @category forking
  * @since 2.0.0
  */
@@ -8681,9 +9446,26 @@ export const forkScoped: <
   : <A, E, R>(self: Effect<A, E, R>) => Effect<Fiber<A, E>, never, R | Scope> = internal.forkScoped
 
 /**
- * Forks the effect into a new fiber attached to the global scope. Because the
- * new fiber is attached to the global scope, when the fiber executing the
- * returned effect terminates, the forked fiber will continue running.
+ * Forks the effect into a new fiber with no parent and no scope, so its lifetime
+ * is independent of the forking fiber.
+ *
+ * **Details**
+ *
+ * The detached fiber inherits the forking fiber's context. It continues running
+ * until it completes or is explicitly interrupted through the returned handle,
+ * even after the forking fiber terminates.
+ *
+ * Fork options:
+ *
+ * - `startImmediately` defaults to `false`: the fork returns before the new
+ *   fiber runs, without promising a scheduler turn. With `true`, the fiber
+ *   runs synchronously until it suspends, yields, or completes before the fork
+ *   returns.
+ * - `uninterruptible` defaults to `false`, even in an uninterruptible caller.
+ *   With `true`, the fiber starts uninterruptible: `Fiber.interrupt` waits for
+ *   completion without replacing its result. Explicit `Effect.interruptible`
+ *   regions can still be interrupted. `"inherit"` copies the caller's
+ *   interruptibility at the fork.
  *
  * **Example** (Forking a detached fiber)
  *
@@ -8700,6 +9482,7 @@ export const forkScoped: <
  * await Effect.runPromise(program) // => "daemon result"
  * ```
  *
+ * @stability stable
  * @category forking
  * @since 4.0.0
  */
@@ -8743,6 +9526,7 @@ export const forkDetach: <
  * @see {@link forkIn} for forking into an explicit scope
  * @see {@link forkScoped} for forking fibers tied to the current scope
  *
+ * @stability stable
  * @category forking
  * @since 2.0.0
  */
@@ -8766,6 +9550,7 @@ export const awaitAllChildren: <A, E, R>(self: Effect<A, E, R>) => Effect<A, E, 
  * output // => ["number"]
  * ```
  *
+ * @stability stable
  * @category accessors
  * @since 4.0.0
  */
@@ -8783,6 +9568,7 @@ export const fiber: Effect<Fiber<unknown, unknown>> = internal.fiber
  * Effect.runSync(program) // => "number"
  * ```
  *
+ * @stability stable
  * @category accessors
  * @since 2.0.0
  */
@@ -8803,15 +9589,16 @@ export const fiberId: Effect<number> = internal.fiberId
  *
  * **Details**
  *
- * `signal` interrupts the fiber, `scheduler` provides the scheduler service,
- * `uninterruptible` starts the fiber uninterruptibly, and `onFiberStart`
- * receives the created fiber.
+ * `signal` can interrupt the fiber, and `scheduler` provides the scheduler
+ * service. The fiber starts interruptible unless `uninterruptible: true` is
+ * set.
  *
  * @see {@link runFork} for starting a fiber with these options
  * @see {@link runCallback} for callback-based running with these options
  * @see {@link runPromise} for promise-based running with these options
  * @see {@link runPromiseExit} for promise-based running that returns an `Exit`
  *
+ * @stability stable
  * @category running
  * @since 4.0.0
  */
@@ -8830,17 +9617,23 @@ export interface RunOptions {
  *
  * Use when you need to start an effect in the background and receive a fiber.
  *
+ * **Details**
+ *
+ * The fiber starts immediately and runs synchronously until it suspends,
+ * yields, or completes. It starts interruptible unless `uninterruptible: true`
+ * is set.
+ *
  * **Example** (Running an effect in the background)
  *
  * ```ts import.meta.vitest
  * import { Effect, Fiber } from "effect"
  * const output: Array<unknown> = []
  *
- * //      ┌─── Effect<number, never, never>
+ * //      ┌─── Effect<string, never, never>
  * //      ▼
  * const program = Effect.sync(() => { output.push("running...") }).pipe(Effect.as("done"))
  *
- * //      ┌─── RuntimeFiber<number, never>
+ * //      ┌─── Fiber<string, never>
  * //      ▼
  * const fiber = Effect.runFork(program)
  *
@@ -8848,6 +9641,9 @@ export interface RunOptions {
  * output // => ["running...", "done"]
  * ```
  *
+ * @see {@link RunOptions} for configuring the fiber
+ * @see {@link forkChild} for starting a child of the current fiber
+ * @stability stable
  * @category running
  * @since 2.0.0
  */
@@ -8861,6 +9657,12 @@ export const runFork: <A, E>(effect: Effect<A, E, never>, options?: RunOptions |
  *
  * Use when an effect still requires services, you already have a `Context`, and
  * you want a background fiber.
+ *
+ * **Details**
+ *
+ * The fiber starts immediately and runs synchronously until it suspends,
+ * yields, or completes. It starts interruptible unless `uninterruptible: true`
+ * is set.
  *
  * **Example** (Running with services in the background)
  *
@@ -8889,6 +9691,9 @@ export const runFork: <A, E>(effect: Effect<A, E, never>, options?: RunOptions |
  * output // => ["Hello from service!", "done"]
  * ```
  *
+ * @see {@link RunOptions} for configuring the fiber
+ * @see {@link forkChild} for starting a child of the current fiber
+ * @stability stable
  * @category running
  * @since 4.0.0
  */
@@ -8941,6 +9746,7 @@ export const runForkWith: <R>(
  * output // => ["Started", "Success"]
  * ```
  *
+ * @stability stable
  * @category running
  * @since 4.0.0
  */
@@ -8988,6 +9794,7 @@ export const runCallbackWith: <R>(
  * output // => ["working", "success: done"]
  * ```
  *
+ * @stability stable
  * @category running
  * @since 2.0.0
  */
@@ -9030,6 +9837,7 @@ export const runCallback: <A, E>(
  * ```
  *
  * @see {@link runPromiseExit} for a version that returns an `Exit` type instead of rejecting.
+ * @stability stable
  * @category running
  * @since 2.0.0
  */
@@ -9069,6 +9877,7 @@ export const runPromise: <A, E>(
  * await Effect.runPromiseWith(context)(program) // => "Connecting to https://api.example.com"
  * ```
  *
+ * @stability stable
  * @category running
  * @since 4.0.0
  */
@@ -9105,6 +9914,7 @@ export const runPromiseWith: <R>(
  *
  * @see {@link runPromise} for a version that rejects on failure.
  *
+ * @stability stable
  * @category running
  * @since 2.0.0
  */
@@ -9149,6 +9959,7 @@ export const runPromiseExit: <A, E>(
  * output // => ["Success: Result for: SELECT * FROM users"]
  * ```
  *
+ * @stability stable
  * @category running
  * @since 4.0.0
  */
@@ -9167,9 +9978,10 @@ export const runPromiseExitWith: <R>(
  *
  * **Details**
  *
- * If the effect fails, dies, is interrupted, or performs asynchronous work,
- * `runSync` throws a `FiberFailure` instead of returning a value. Use
- * `runSyncExit` when you want the failure captured as an `Exit`.
+ * If the effect fails, dies, or is interrupted, `runSync` throws the squashed
+ * cause instead of returning a value. Typed errors can be thrown directly,
+ * including non-Error values. Asynchronous work throws `Cause.AsyncFiberError`.
+ * Use `runSyncExit` when you want the failure captured as an `Exit`.
  *
  * **Example** (Running a synchronous effect)
  *
@@ -9210,6 +10022,7 @@ export const runPromiseExitWith: <R>(
  *
  * @see {@link runSyncExit} for a version that returns an `Exit` type instead of
  * throwing an error.
+ * @stability stable
  * @category running
  * @since 2.0.0
  */
@@ -9247,6 +10060,7 @@ export const runSync: <A, E>(effect: Effect<A, E>) => A = internal.runSync
  * result // => 5
  * ```
  *
+ * @stability stable
  * @category running
  * @since 4.0.0
  */
@@ -9289,7 +10103,7 @@ export const runSyncWith: <R>(
  * import { Cause, Effect, Exit } from "effect"
  *
  * const exit = Effect.runSyncExit(Effect.promise(() => Promise.resolve(1)))
- * const isAsyncDie = Exit.hasDies(exit) && exit.cause.reasons.some(
+ * const isAsyncDie = Exit.isFailure(exit) && Exit.hasDies(exit) && exit.cause.reasons.some(
  *   (reason) => Cause.isDieReason(reason) && Cause.isAsyncFiberError(reason.defect)
  * )
  *
@@ -9298,6 +10112,7 @@ export const runSyncWith: <R>(
  *
  * @see {@link runSync} for a version that throws on failure.
  *
+ * @stability stable
  * @category running
  * @since 2.0.0
  */
@@ -9343,6 +10158,7 @@ export const runSyncExit: <A, E>(effect: Effect<A, E>) => Exit.Exit<A, E> = inte
  * output // => ["[LOG] Computing result...", "Success: 42"]
  * ```
  *
+ * @stability stable
  * @category running
  * @since 4.0.0
  */
@@ -9361,6 +10177,7 @@ export const runSyncExitWith: <R>(
  *
  * Use these to describe generator-based signatures and traced or untraced variants.
  *
+ * @stability stable
  * @category constructors
  * @since 3.11.0
  */
@@ -9441,6 +10258,18 @@ export declare namespace fn {
         : [Eff] extends [Effect<infer _A, infer _E, infer R>] ? R
         : never
     >
+    <Self, Eff extends Effect<any, any, any>, AEff, Args extends Array<any>>(
+      options: { readonly self: Self },
+      body: (this: Self, ...args: Args) => Generator<Eff, AEff, never>
+    ): (...args: Args) => Effect<
+      AEff,
+      [Eff] extends [never] ? never
+        : [Eff] extends [Effect<infer _A, infer E, infer _R>] ? E
+        : never,
+      [Eff] extends [never] ? never
+        : [Eff] extends [Effect<infer _A, infer _E, infer R>] ? R
+        : never
+    >
 
     <Eff extends Effect<any, any, any>, AEff, Args extends Array<any>, A>(
       body: (this: unassigned, ...args: Args) => Generator<Eff, AEff, never>,
@@ -9472,6 +10301,22 @@ export declare namespace fn {
         ...args: Args
       ) => A
     ): (this: Self, ...args: Args) => A
+    <Self, Eff extends Effect<any, any, any>, AEff, Args extends Array<any>, A>(
+      options: { readonly self: Self },
+      body: (this: Self, ...args: Args) => Generator<Eff, AEff, never>,
+      a: (
+        _: Effect<
+          AEff,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer E, infer _R>] ? E
+            : never,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer _E, infer R>] ? R
+            : never
+        >,
+        ...args: Args
+      ) => A
+    ): (...args: Args) => A
     <Eff extends Effect<any, any, any>, AEff, Args extends Array<any>, A, B>(
       body: (this: unassigned, ...args: Args) => Generator<Eff, AEff, never>,
       a: (
@@ -9504,6 +10349,23 @@ export declare namespace fn {
       ) => A,
       b: (_: A, ...args: Args) => B
     ): (this: Self, ...args: Args) => B
+    <Self, Eff extends Effect<any, any, any>, AEff, Args extends Array<any>, A, B>(
+      options: { readonly self: Self },
+      body: (this: Self, ...args: Args) => Generator<Eff, AEff, never>,
+      a: (
+        _: Effect<
+          AEff,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer E, infer _R>] ? E
+            : never,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer _E, infer R>] ? R
+            : never
+        >,
+        ...args: Args
+      ) => A,
+      b: (_: A, ...args: Args) => B
+    ): (...args: Args) => B
     <
       Eff extends Effect<any, any, any>,
       AEff,
@@ -9553,6 +10415,32 @@ export declare namespace fn {
       b: (_: A, ...args: Args) => B,
       c: (_: B, ...args: Args) => C
     ): (this: Self, ...args: Args) => C
+    <
+      Self,
+      Eff extends Effect<any, any, any>,
+      AEff,
+      Args extends Array<any>,
+      A,
+      B,
+      C
+    >(
+      options: { readonly self: Self },
+      body: (this: Self, ...args: Args) => Generator<Eff, AEff, never>,
+      a: (
+        _: Effect<
+          AEff,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer E, infer _R>] ? E
+            : never,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer _E, infer R>] ? R
+            : never
+        >,
+        ...args: Args
+      ) => A,
+      b: (_: A, ...args: Args) => B,
+      c: (_: B, ...args: Args) => C
+    ): (...args: Args) => C
     <
       Eff extends Effect<any, any, any>,
       AEff,
@@ -9606,6 +10494,34 @@ export declare namespace fn {
       c: (_: B, ...args: Args) => C,
       d: (_: C, ...args: Args) => D
     ): (this: Self, ...args: Args) => D
+    <
+      Self,
+      Eff extends Effect<any, any, any>,
+      AEff,
+      Args extends Array<any>,
+      A,
+      B,
+      C,
+      D
+    >(
+      options: { readonly self: Self },
+      body: (this: Self, ...args: Args) => Generator<Eff, AEff, never>,
+      a: (
+        _: Effect<
+          AEff,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer E, infer _R>] ? E
+            : never,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer _E, infer R>] ? R
+            : never
+        >,
+        ...args: Args
+      ) => A,
+      b: (_: A, ...args: Args) => B,
+      c: (_: B, ...args: Args) => C,
+      d: (_: C, ...args: Args) => D
+    ): (...args: Args) => D
     <
       Eff extends Effect<any, any, any>,
       AEff,
@@ -9663,6 +10579,36 @@ export declare namespace fn {
       d: (_: C, ...args: Args) => D,
       e: (_: D, ...args: Args) => E
     ): (this: Self, ...args: Args) => E
+    <
+      Self,
+      Eff extends Effect<any, any, any>,
+      AEff,
+      Args extends Array<any>,
+      A,
+      B,
+      C,
+      D,
+      E
+    >(
+      options: { readonly self: Self },
+      body: (this: Self, ...args: Args) => Generator<Eff, AEff, never>,
+      a: (
+        _: Effect<
+          AEff,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer E, infer _R>] ? E
+            : never,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer _E, infer R>] ? R
+            : never
+        >,
+        ...args: Args
+      ) => A,
+      b: (_: A, ...args: Args) => B,
+      c: (_: B, ...args: Args) => C,
+      d: (_: C, ...args: Args) => D,
+      e: (_: D, ...args: Args) => E
+    ): (...args: Args) => E
     <
       Eff extends Effect<any, any, any>,
       AEff,
@@ -9724,6 +10670,38 @@ export declare namespace fn {
       e: (_: D, ...args: Args) => E,
       f: (_: E, ...args: Args) => F
     ): (this: Self, ...args: Args) => F
+    <
+      Self,
+      Eff extends Effect<any, any, any>,
+      AEff,
+      Args extends Array<any>,
+      A,
+      B,
+      C,
+      D,
+      E,
+      F
+    >(
+      options: { readonly self: Self },
+      body: (this: Self, ...args: Args) => Generator<Eff, AEff, never>,
+      a: (
+        _: Effect<
+          AEff,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer E, infer _R>] ? E
+            : never,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer _E, infer R>] ? R
+            : never
+        >,
+        ...args: Args
+      ) => A,
+      b: (_: A, ...args: Args) => B,
+      c: (_: B, ...args: Args) => C,
+      d: (_: C, ...args: Args) => D,
+      e: (_: D, ...args: Args) => E,
+      f: (_: E, ...args: Args) => F
+    ): (...args: Args) => F
     <
       Eff extends Effect<any, any, any>,
       AEff,
@@ -9789,6 +10767,40 @@ export declare namespace fn {
       f: (_: E, ...args: Args) => F,
       g: (_: F, ...args: Args) => G
     ): (this: Self, ...args: Args) => G
+    <
+      Self,
+      Eff extends Effect<any, any, any>,
+      AEff,
+      Args extends Array<any>,
+      A,
+      B,
+      C,
+      D,
+      E,
+      F,
+      G
+    >(
+      options: { readonly self: Self },
+      body: (this: Self, ...args: Args) => Generator<Eff, AEff, never>,
+      a: (
+        _: Effect<
+          AEff,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer E, infer _R>] ? E
+            : never,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer _E, infer R>] ? R
+            : never
+        >,
+        ...args: Args
+      ) => A,
+      b: (_: A, ...args: Args) => B,
+      c: (_: B, ...args: Args) => C,
+      d: (_: C, ...args: Args) => D,
+      e: (_: D, ...args: Args) => E,
+      f: (_: E, ...args: Args) => F,
+      g: (_: F, ...args: Args) => G
+    ): (...args: Args) => G
     <
       Eff extends Effect<any, any, any>,
       AEff,
@@ -9858,6 +10870,42 @@ export declare namespace fn {
       g: (_: F, ...args: Args) => G,
       h: (_: G, ...args: Args) => H
     ): (this: Self, ...args: Args) => H
+    <
+      Self,
+      Eff extends Effect<any, any, any>,
+      AEff,
+      Args extends Array<any>,
+      A,
+      B,
+      C,
+      D,
+      E,
+      F,
+      G,
+      H
+    >(
+      options: { readonly self: Self },
+      body: (this: Self, ...args: Args) => Generator<Eff, AEff, never>,
+      a: (
+        _: Effect<
+          AEff,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer E, infer _R>] ? E
+            : never,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer _E, infer R>] ? R
+            : never
+        >,
+        ...args: Args
+      ) => A,
+      b: (_: A, ...args: Args) => B,
+      c: (_: B, ...args: Args) => C,
+      d: (_: C, ...args: Args) => D,
+      e: (_: D, ...args: Args) => E,
+      f: (_: E, ...args: Args) => F,
+      g: (_: F, ...args: Args) => G,
+      h: (_: G, ...args: Args) => H
+    ): (...args: Args) => H
     <
       Eff extends Effect<any, any, any>,
       AEff,
@@ -9931,6 +10979,44 @@ export declare namespace fn {
       h: (_: G, ...args: Args) => H,
       i: (_: H, ...args: Args) => I
     ): (this: Self, ...args: Args) => I
+    <
+      Self,
+      Eff extends Effect<any, any, any>,
+      AEff,
+      Args extends Array<any>,
+      A,
+      B,
+      C,
+      D,
+      E,
+      F,
+      G,
+      H,
+      I
+    >(
+      options: { readonly self: Self },
+      body: (this: Self, ...args: Args) => Generator<Eff, AEff, never>,
+      a: (
+        _: Effect<
+          AEff,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer E, infer _R>] ? E
+            : never,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer _E, infer R>] ? R
+            : never
+        >,
+        ...args: Args
+      ) => A,
+      b: (_: A, ...args: Args) => B,
+      c: (_: B, ...args: Args) => C,
+      d: (_: C, ...args: Args) => D,
+      e: (_: D, ...args: Args) => E,
+      f: (_: E, ...args: Args) => F,
+      g: (_: F, ...args: Args) => G,
+      h: (_: G, ...args: Args) => H,
+      i: (_: H, ...args: Args) => I
+    ): (...args: Args) => I
     <
       Eff extends Effect<any, any, any>,
       AEff,
@@ -10008,6 +11094,46 @@ export declare namespace fn {
       i: (_: H, ...args: Args) => I,
       j: (_: I, ...args: Args) => J
     ): (this: Self, ...args: Args) => J
+    <
+      Self,
+      Eff extends Effect<any, any, any>,
+      AEff,
+      Args extends Array<any>,
+      A,
+      B,
+      C,
+      D,
+      E,
+      F,
+      G,
+      H,
+      I,
+      J
+    >(
+      options: { readonly self: Self },
+      body: (this: Self, ...args: Args) => Generator<Eff, AEff, never>,
+      a: (
+        _: Effect<
+          AEff,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer E, infer _R>] ? E
+            : never,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer _E, infer R>] ? R
+            : never
+        >,
+        ...args: Args
+      ) => A,
+      b: (_: A, ...args: Args) => B,
+      c: (_: B, ...args: Args) => C,
+      d: (_: C, ...args: Args) => D,
+      e: (_: D, ...args: Args) => E,
+      f: (_: E, ...args: Args) => F,
+      g: (_: F, ...args: Args) => G,
+      h: (_: G, ...args: Args) => H,
+      i: (_: H, ...args: Args) => I,
+      j: (_: I, ...args: Args) => J
+    ): (...args: Args) => J
     <
       Eff extends Effect<any, any, any>,
       AEff,
@@ -10089,6 +11215,48 @@ export declare namespace fn {
       j: (_: I, ...args: Args) => J,
       k: (_: J, ...args: Args) => K
     ): (this: Self, ...args: Args) => K
+    <
+      Self,
+      Eff extends Effect<any, any, any>,
+      AEff,
+      Args extends Array<any>,
+      A,
+      B,
+      C,
+      D,
+      E,
+      F,
+      G,
+      H,
+      I,
+      J,
+      K
+    >(
+      options: { readonly self: Self },
+      body: (this: Self, ...args: Args) => Generator<Eff, AEff, never>,
+      a: (
+        _: Effect<
+          AEff,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer E, infer _R>] ? E
+            : never,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer _E, infer R>] ? R
+            : never
+        >,
+        ...args: Args
+      ) => A,
+      b: (_: A, ...args: Args) => B,
+      c: (_: B, ...args: Args) => C,
+      d: (_: C, ...args: Args) => D,
+      e: (_: D, ...args: Args) => E,
+      f: (_: E, ...args: Args) => F,
+      g: (_: F, ...args: Args) => G,
+      h: (_: G, ...args: Args) => H,
+      i: (_: H, ...args: Args) => I,
+      j: (_: I, ...args: Args) => J,
+      k: (_: J, ...args: Args) => K
+    ): (...args: Args) => K
     <
       Eff extends Effect<any, any, any>,
       AEff,
@@ -10174,6 +11342,50 @@ export declare namespace fn {
       k: (_: J, ...args: Args) => K,
       l: (_: K, ...args: Args) => L
     ): (this: Self, ...args: Args) => L
+    <
+      Self,
+      Eff extends Effect<any, any, any>,
+      AEff,
+      Args extends Array<any>,
+      A,
+      B,
+      C,
+      D,
+      E,
+      F,
+      G,
+      H,
+      I,
+      J,
+      K,
+      L
+    >(
+      options: { readonly self: Self },
+      body: (this: Self, ...args: Args) => Generator<Eff, AEff, never>,
+      a: (
+        _: Effect<
+          AEff,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer E, infer _R>] ? E
+            : never,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer _E, infer R>] ? R
+            : never
+        >,
+        ...args: Args
+      ) => A,
+      b: (_: A, ...args: Args) => B,
+      c: (_: B, ...args: Args) => C,
+      d: (_: C, ...args: Args) => D,
+      e: (_: D, ...args: Args) => E,
+      f: (_: E, ...args: Args) => F,
+      g: (_: F, ...args: Args) => G,
+      h: (_: G, ...args: Args) => H,
+      i: (_: H, ...args: Args) => I,
+      j: (_: I, ...args: Args) => J,
+      k: (_: J, ...args: Args) => K,
+      l: (_: K, ...args: Args) => L
+    ): (...args: Args) => L
     <
       Eff extends Effect<any, any, any>,
       AEff,
@@ -10263,6 +11475,52 @@ export declare namespace fn {
       l: (_: K, ...args: Args) => L,
       m: (_: L, ...args: Args) => M
     ): (this: Self, ...args: Args) => M
+    <
+      Self,
+      Eff extends Effect<any, any, any>,
+      AEff,
+      Args extends Array<any>,
+      A,
+      B,
+      C,
+      D,
+      E,
+      F,
+      G,
+      H,
+      I,
+      J,
+      K,
+      L,
+      M
+    >(
+      options: { readonly self: Self },
+      body: (this: Self, ...args: Args) => Generator<Eff, AEff, never>,
+      a: (
+        _: Effect<
+          AEff,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer E, infer _R>] ? E
+            : never,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer _E, infer R>] ? R
+            : never
+        >,
+        ...args: Args
+      ) => A,
+      b: (_: A, ...args: Args) => B,
+      c: (_: B, ...args: Args) => C,
+      d: (_: C, ...args: Args) => D,
+      e: (_: D, ...args: Args) => E,
+      f: (_: E, ...args: Args) => F,
+      g: (_: F, ...args: Args) => G,
+      h: (_: G, ...args: Args) => H,
+      i: (_: H, ...args: Args) => I,
+      j: (_: I, ...args: Args) => J,
+      k: (_: J, ...args: Args) => K,
+      l: (_: K, ...args: Args) => L,
+      m: (_: L, ...args: Args) => M
+    ): (...args: Args) => M
     <
       Eff extends Effect<any, any, any>,
       AEff,
@@ -10356,6 +11614,54 @@ export declare namespace fn {
       m: (_: L, ...args: Args) => M,
       n: (_: M, ...args: Args) => N
     ): (this: Self, ...args: Args) => N
+    <
+      Self,
+      Eff extends Effect<any, any, any>,
+      AEff,
+      Args extends Array<any>,
+      A,
+      B,
+      C,
+      D,
+      E,
+      F,
+      G,
+      H,
+      I,
+      J,
+      K,
+      L,
+      M,
+      N
+    >(
+      options: { readonly self: Self },
+      body: (this: Self, ...args: Args) => Generator<Eff, AEff, never>,
+      a: (
+        _: Effect<
+          AEff,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer E, infer _R>] ? E
+            : never,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer _E, infer R>] ? R
+            : never
+        >,
+        ...args: Args
+      ) => A,
+      b: (_: A, ...args: Args) => B,
+      c: (_: B, ...args: Args) => C,
+      d: (_: C, ...args: Args) => D,
+      e: (_: D, ...args: Args) => E,
+      f: (_: E, ...args: Args) => F,
+      g: (_: F, ...args: Args) => G,
+      h: (_: G, ...args: Args) => H,
+      i: (_: H, ...args: Args) => I,
+      j: (_: I, ...args: Args) => J,
+      k: (_: J, ...args: Args) => K,
+      l: (_: K, ...args: Args) => L,
+      m: (_: L, ...args: Args) => M,
+      n: (_: M, ...args: Args) => N
+    ): (...args: Args) => N
     <
       Eff extends Effect<any, any, any>,
       AEff,
@@ -10453,6 +11759,56 @@ export declare namespace fn {
       n: (_: M, ...args: Args) => N,
       o: (_: N, ...args: Args) => O
     ): (this: Self, ...args: Args) => O
+    <
+      Self,
+      Eff extends Effect<any, any, any>,
+      AEff,
+      Args extends Array<any>,
+      A,
+      B,
+      C,
+      D,
+      E,
+      F,
+      G,
+      H,
+      I,
+      J,
+      K,
+      L,
+      M,
+      N,
+      O
+    >(
+      options: { readonly self: Self },
+      body: (this: Self, ...args: Args) => Generator<Eff, AEff, never>,
+      a: (
+        _: Effect<
+          AEff,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer E, infer _R>] ? E
+            : never,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer _E, infer R>] ? R
+            : never
+        >,
+        ...args: Args
+      ) => A,
+      b: (_: A, ...args: Args) => B,
+      c: (_: B, ...args: Args) => C,
+      d: (_: C, ...args: Args) => D,
+      e: (_: D, ...args: Args) => E,
+      f: (_: E, ...args: Args) => F,
+      g: (_: F, ...args: Args) => G,
+      h: (_: G, ...args: Args) => H,
+      i: (_: H, ...args: Args) => I,
+      j: (_: I, ...args: Args) => J,
+      k: (_: J, ...args: Args) => K,
+      l: (_: K, ...args: Args) => L,
+      m: (_: L, ...args: Args) => M,
+      n: (_: M, ...args: Args) => N,
+      o: (_: N, ...args: Args) => O
+    ): (...args: Args) => O
     <
       Eff extends Effect<any, any, any>,
       AEff,
@@ -10554,6 +11910,58 @@ export declare namespace fn {
       o: (_: N, ...args: Args) => O,
       p: (_: O, ...args: Args) => P
     ): (this: Self, ...args: Args) => P
+    <
+      Self,
+      Eff extends Effect<any, any, any>,
+      AEff,
+      Args extends Array<any>,
+      A,
+      B,
+      C,
+      D,
+      E,
+      F,
+      G,
+      H,
+      I,
+      J,
+      K,
+      L,
+      M,
+      N,
+      O,
+      P
+    >(
+      options: { readonly self: Self },
+      body: (this: Self, ...args: Args) => Generator<Eff, AEff, never>,
+      a: (
+        _: Effect<
+          AEff,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer E, infer _R>] ? E
+            : never,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer _E, infer R>] ? R
+            : never
+        >,
+        ...args: Args
+      ) => A,
+      b: (_: A, ...args: Args) => B,
+      c: (_: B, ...args: Args) => C,
+      d: (_: C, ...args: Args) => D,
+      e: (_: D, ...args: Args) => E,
+      f: (_: E, ...args: Args) => F,
+      g: (_: F, ...args: Args) => G,
+      h: (_: G, ...args: Args) => H,
+      i: (_: H, ...args: Args) => I,
+      j: (_: I, ...args: Args) => J,
+      k: (_: J, ...args: Args) => K,
+      l: (_: K, ...args: Args) => L,
+      m: (_: L, ...args: Args) => M,
+      n: (_: M, ...args: Args) => N,
+      o: (_: N, ...args: Args) => O,
+      p: (_: O, ...args: Args) => P
+    ): (...args: Args) => P
     <
       Eff extends Effect<any, any, any>,
       AEff,
@@ -10659,6 +12067,60 @@ export declare namespace fn {
       p: (_: O, ...args: Args) => P,
       q: (_: P, ...args: Args) => Q
     ): (this: Self, ...args: Args) => Q
+    <
+      Self,
+      Eff extends Effect<any, any, any>,
+      AEff,
+      Args extends Array<any>,
+      A,
+      B,
+      C,
+      D,
+      E,
+      F,
+      G,
+      H,
+      I,
+      J,
+      K,
+      L,
+      M,
+      N,
+      O,
+      P,
+      Q
+    >(
+      options: { readonly self: Self },
+      body: (this: Self, ...args: Args) => Generator<Eff, AEff, never>,
+      a: (
+        _: Effect<
+          AEff,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer E, infer _R>] ? E
+            : never,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer _E, infer R>] ? R
+            : never
+        >,
+        ...args: Args
+      ) => A,
+      b: (_: A, ...args: Args) => B,
+      c: (_: B, ...args: Args) => C,
+      d: (_: C, ...args: Args) => D,
+      e: (_: D, ...args: Args) => E,
+      f: (_: E, ...args: Args) => F,
+      g: (_: F, ...args: Args) => G,
+      h: (_: G, ...args: Args) => H,
+      i: (_: H, ...args: Args) => I,
+      j: (_: I, ...args: Args) => J,
+      k: (_: J, ...args: Args) => K,
+      l: (_: K, ...args: Args) => L,
+      m: (_: L, ...args: Args) => M,
+      n: (_: M, ...args: Args) => N,
+      o: (_: N, ...args: Args) => O,
+      p: (_: O, ...args: Args) => P,
+      q: (_: P, ...args: Args) => Q
+    ): (...args: Args) => Q
     <
       Eff extends Effect<any, any, any>,
       AEff,
@@ -10768,6 +12230,62 @@ export declare namespace fn {
       q: (_: P, ...args: Args) => Q,
       r: (_: Q, ...args: Args) => R
     ): (this: Self, ...args: Args) => R
+    <
+      Self,
+      Eff extends Effect<any, any, any>,
+      AEff,
+      Args extends Array<any>,
+      A,
+      B,
+      C,
+      D,
+      E,
+      F,
+      G,
+      H,
+      I,
+      J,
+      K,
+      L,
+      M,
+      N,
+      O,
+      P,
+      Q,
+      R
+    >(
+      options: { readonly self: Self },
+      body: (this: Self, ...args: Args) => Generator<Eff, AEff, never>,
+      a: (
+        _: Effect<
+          AEff,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer E, infer _R>] ? E
+            : never,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer _E, infer R>] ? R
+            : never
+        >,
+        ...args: Args
+      ) => A,
+      b: (_: A, ...args: Args) => B,
+      c: (_: B, ...args: Args) => C,
+      d: (_: C, ...args: Args) => D,
+      e: (_: D, ...args: Args) => E,
+      f: (_: E, ...args: Args) => F,
+      g: (_: F, ...args: Args) => G,
+      h: (_: G, ...args: Args) => H,
+      i: (_: H, ...args: Args) => I,
+      j: (_: I, ...args: Args) => J,
+      k: (_: J, ...args: Args) => K,
+      l: (_: K, ...args: Args) => L,
+      m: (_: L, ...args: Args) => M,
+      n: (_: M, ...args: Args) => N,
+      o: (_: N, ...args: Args) => O,
+      p: (_: O, ...args: Args) => P,
+      q: (_: P, ...args: Args) => Q,
+      r: (_: Q, ...args: Args) => R
+    ): (...args: Args) => R
     <
       Eff extends Effect<any, any, any>,
       AEff,
@@ -10881,6 +12399,64 @@ export declare namespace fn {
       r: (_: Q, ...args: Args) => R,
       s: (_: R, ...args: Args) => S
     ): (this: Self, ...args: Args) => S
+    <
+      Self,
+      Eff extends Effect<any, any, any>,
+      AEff,
+      Args extends Array<any>,
+      A,
+      B,
+      C,
+      D,
+      E,
+      F,
+      G,
+      H,
+      I,
+      J,
+      K,
+      L,
+      M,
+      N,
+      O,
+      P,
+      Q,
+      R,
+      S
+    >(
+      options: { readonly self: Self },
+      body: (this: Self, ...args: Args) => Generator<Eff, AEff, never>,
+      a: (
+        _: Effect<
+          AEff,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer E, infer _R>] ? E
+            : never,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer _E, infer R>] ? R
+            : never
+        >,
+        ...args: Args
+      ) => A,
+      b: (_: A, ...args: Args) => B,
+      c: (_: B, ...args: Args) => C,
+      d: (_: C, ...args: Args) => D,
+      e: (_: D, ...args: Args) => E,
+      f: (_: E, ...args: Args) => F,
+      g: (_: F, ...args: Args) => G,
+      h: (_: G, ...args: Args) => H,
+      i: (_: H, ...args: Args) => I,
+      j: (_: I, ...args: Args) => J,
+      k: (_: J, ...args: Args) => K,
+      l: (_: K, ...args: Args) => L,
+      m: (_: L, ...args: Args) => M,
+      n: (_: M, ...args: Args) => N,
+      o: (_: N, ...args: Args) => O,
+      p: (_: O, ...args: Args) => P,
+      q: (_: P, ...args: Args) => Q,
+      r: (_: Q, ...args: Args) => R,
+      s: (_: R, ...args: Args) => S
+    ): (...args: Args) => S
     <
       Eff extends Effect<any, any, any>,
       AEff,
@@ -10998,6 +12574,66 @@ export declare namespace fn {
       s: (_: R, ...args: Args) => S,
       t: (_: S, ...args: Args) => T
     ): (this: Self, ...args: Args) => T
+    <
+      Self,
+      Eff extends Effect<any, any, any>,
+      AEff,
+      Args extends Array<any>,
+      A,
+      B,
+      C,
+      D,
+      E,
+      F,
+      G,
+      H,
+      I,
+      J,
+      K,
+      L,
+      M,
+      N,
+      O,
+      P,
+      Q,
+      R,
+      S,
+      T
+    >(
+      options: { readonly self: Self },
+      body: (this: Self, ...args: Args) => Generator<Eff, AEff, never>,
+      a: (
+        _: Effect<
+          AEff,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer E, infer _R>] ? E
+            : never,
+          [Eff] extends [never] ? never
+            : [Eff] extends [Effect<infer _A, infer _E, infer R>] ? R
+            : never
+        >,
+        ...args: Args
+      ) => A,
+      b: (_: A, ...args: Args) => B,
+      c: (_: B, ...args: Args) => C,
+      d: (_: C, ...args: Args) => D,
+      e: (_: D, ...args: Args) => E,
+      f: (_: E, ...args: Args) => F,
+      g: (_: F, ...args: Args) => G,
+      h: (_: G, ...args: Args) => H,
+      i: (_: H, ...args: Args) => I,
+      j: (_: I, ...args: Args) => J,
+      k: (_: J, ...args: Args) => K,
+      l: (_: K, ...args: Args) => L,
+      m: (_: L, ...args: Args) => M,
+      n: (_: M, ...args: Args) => N,
+      o: (_: N, ...args: Args) => O,
+      p: (_: O, ...args: Args) => P,
+      q: (_: P, ...args: Args) => Q,
+      r: (_: Q, ...args: Args) => R,
+      s: (_: R, ...args: Args) => S,
+      t: (_: S, ...args: Args) => T
+    ): (...args: Args) => T
   }
 
   /**
@@ -13461,7 +15097,9 @@ export declare namespace fn {
  * boundary and does not create tracing spans. Use {@link fn} when you need
  * those stack frames or spans. Additional arguments after the generator body
  * act like `pipe` transforms: each transform receives the previous result and
- * the original function arguments. Annotate the generator return type with
+ * the original function arguments. Generator bodies may declare a `this`
+ * parameter; pass `{ self }` before the body to bind `this` when the function
+ * is created. Annotate the generator return type with
  * `Effect.fn.Return<A, E, R>` when the produced `Effect` type needs to be
  * stated explicitly.
  *
@@ -13535,6 +15173,7 @@ export declare namespace fn {
  * Effect.runSync(program) // => "hello"
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 3.12.0
  */
@@ -13659,6 +15298,7 @@ export const fnUntraced: fn.Untraced = internal.fnUntraced
  * Effect.runSync(program) // => "hello"
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 3.11.0
  */
@@ -13688,6 +15328,7 @@ export const fn: fn.Traced & {
  * Effect.runSync(program) // => "Clock is available"
  * ```
  *
+ * @stability stable
  * @category accessors
  * @since 2.0.0
  */
@@ -13729,6 +15370,7 @@ export const clockWith: <A, E, R>(
  * output // => ["Warn: Cache miss"]
  * ```
  *
+ * @stability stable
  * @category logging
  * @since 2.0.0
  */
@@ -13758,6 +15400,7 @@ export const logWithLevel: (level?: Severity) => (...message: ReadonlyArray<any>
  * output // => ["Info: Result: 4", 4]
  * ```
  *
+ * @stability stable
  * @category logging
  * @since 2.0.0
  */
@@ -13784,6 +15427,7 @@ export const log: (...message: ReadonlyArray<any>) => Effect<void> = internal.lo
  * output // => ["Fatal: Critical system failure"]
  * ```
  *
+ * @stability stable
  * @category logging
  * @since 2.0.0
  */
@@ -13809,6 +15453,7 @@ export const logFatal: (...message: ReadonlyArray<any>) => Effect<void> = intern
  * output // => ["Warn: API rate limit approaching"]
  * ```
  *
+ * @stability stable
  * @category logging
  * @since 2.0.0
  */
@@ -13834,6 +15479,7 @@ export const logWarning: (...message: ReadonlyArray<any>) => Effect<void> = inte
  * output // => ["Error: Database connection failed"]
  * ```
  *
+ * @stability stable
  * @category logging
  * @since 2.0.0
  */
@@ -13859,6 +15505,7 @@ export const logError: (...message: ReadonlyArray<any>) => Effect<void> = intern
  * output // => ["Info: Application starting up"]
  * ```
  *
+ * @stability stable
  * @category logging
  * @since 2.0.0
  */
@@ -13888,6 +15535,7 @@ export const logInfo: (...message: ReadonlyArray<any>) => Effect<void> = interna
  * output // => ["Debug: Debug mode enabled"]
  * ```
  *
+ * @stability stable
  * @category logging
  * @since 2.0.0
  */
@@ -13917,6 +15565,7 @@ export const logDebug: (...message: ReadonlyArray<any>) => Effect<void> = intern
  * output // => ["Trace: Entering function processData"]
  * ```
  *
+ * @stability stable
  * @category logging
  * @since 2.0.0
  */
@@ -13948,6 +15597,7 @@ export const logTrace: (...message: ReadonlyArray<any>) => Effect<void> = intern
  * output // => ["[CUSTOM]: This will go to both default and custom logger"]
  * ```
  *
+ * @stability stable
  * @category logging
  * @since 4.0.0
  */
@@ -14001,6 +15651,7 @@ export const withLogger: {
  * output // => ["Starting operation", "Starting operation"]
  * ```
  *
+ * @stability stable
  * @category logging
  * @since 2.0.0
  */
@@ -14074,6 +15725,7 @@ export const annotateLogs: {
  *
  * @see {@link annotateLogs} for annotating one effect
  *
+ * @stability stable
  * @category logging
  * @since 3.1.0
  */
@@ -14114,6 +15766,7 @@ export const annotateLogsScoped: {
  * output // => ["Making HTTP request", "Connecting to database", "Executing query", "Processing results", "Sending response", "data"]
  * ```
  *
+ * @stability stable
  * @category logging
  * @since 2.0.0
  */
@@ -14177,6 +15830,7 @@ export const withLogSpan: {
  * Effect.runSync(Metric.value(exitTracker)).occurrences.get("success") // => 1
  * ```
  *
+ * @stability stable
  * @category metrics
  * @since 4.0.0
  */
@@ -14252,6 +15906,7 @@ export const track: {
  * Effect.runSync(Metric.value(requestSizeGauge)).value // => 12
  * ```
  *
+ * @stability stable
  * @category metrics
  * @since 4.0.0
  */
@@ -14329,6 +15984,7 @@ export const trackSuccesses: {
  * Effect.runSync(Metric.value(errorTypeFrequency)).occurrences.get("ConnectionFailedError") // => 1
  * ```
  *
+ * @stability stable
  * @category metrics
  * @since 4.0.0
  */
@@ -14407,6 +16063,7 @@ export const trackErrors: {
  * Effect.runSync(Metric.value(defectTypeFrequency)).occurrences.get("Error") // => 1
  * ```
  *
+ * @stability stable
  * @category metrics
  * @since 4.0.0
  */
@@ -14477,6 +16134,7 @@ export const trackDefects: {
  * Effect.runSync(Metric.value(durationGauge)).value // => 1
  * ```
  *
+ * @stability stable
  * @category metrics
  * @since 4.0.0
  */
@@ -14523,48 +16181,112 @@ export const trackDuration: {
 // -----------------------------------------------------------------------------
 
 /**
+ * Why the current transaction attempt started after a previous attempt did not commit.
+ *
+ * **Details**
+ *
+ * `"retry"` means the previous attempt called {@link txRetry}. `"conflict"`
+ * means an accessed `TxRef` changed before commit. The first attempt has no
+ * retry reason.
+ *
+ * @stability stable
+ * @category models
+ * @since 4.0.0
+ */
+export type TransactionRetryReason = "retry" | "conflict"
+
+/**
+ * Journal and attempt metadata for an Effect transaction.
+ *
+ * **When to use**
+ *
+ * Use to type the value provided by {@link Transaction}.
+ *
+ * **Details**
+ *
+ * `attempt` starts at `1` and counts each run of the outermost transaction body.
+ * `retryReason` is `"retry"` after {@link txRetry} and `"conflict"` after an
+ * accessed `TxRef` changes before commit; it is unset on the first attempt.
+ * `start`, `now`, `elapsed`, and `elapsedSincePrevious` are millisecond
+ * timestamps and durations for the current attempt, matching {@link Schedule}
+ * metadata. Each journal entry stores the observed version and value of a
+ * `TxRef`. `written` is true when this transaction has updated that ref.
+ *
+ * @see {@link Transaction} for the context service that provides this metadata
+ * @see {@link TransactionRetryReason} for the retry-reason tags recorded on later attempts
+ *
+ * @stability stable
+ * @category models
+ * @since 4.0.0
+ */
+export interface TransactionMeta {
+  readonly journal: ReadonlyMap<
+    TxRef<any>,
+    {
+      readonly version: number
+      readonly value: any
+      readonly written: boolean
+    }
+  >
+  readonly attempt: number
+  readonly retryReason: TransactionRetryReason | undefined
+  readonly start: number
+  readonly now: number
+  readonly elapsed: number
+  readonly elapsedSincePrevious: number
+}
+
+/** @internal */
+export interface TransactionMetaInner {
+  retry: boolean
+  journal: Map<
+    TxRef<any>,
+    {
+      readonly version: number
+      value: any
+      written: boolean
+    }
+  >
+  attempt: number
+  retryReason: TransactionRetryReason | undefined
+  start: number
+  now: number
+  elapsed: number
+  elapsedSincePrevious: number
+}
+
+/**
  * Service that holds the current transaction state.
  *
  * **Details**
  *
- * It includes a journal that stores non-committed changes to `TxRef` values and
- * a retry flag that records whether the transaction should be retried.
+ * Nested {@link tx} calls reuse this same service instance. Yield it inside a
+ * transaction body to read {@link TransactionMeta} fields such as `attempt`
+ * and `retryReason`.
  *
- * **Example** (Building transactions)
+ * **Example** (Reading transaction metadata)
  *
  * ```ts import.meta.vitest
  * import { Effect } from "effect"
  *
- * // Transaction class for software transactional memory operations
- * const txEffect = Effect.gen(function*() {
+ * const program = Effect.tx(Effect.gen(function*() {
  *   const tx = yield* Effect.Transaction
- *   // Use transaction for coordinated state changes
- *   return "Transaction complete"
- * })
+ *   return [tx.attempt, tx.retryReason, tx.elapsed, tx.elapsedSincePrevious]
+ * }))
  *
- * const runnable = Effect.provideService(txEffect, Effect.Transaction, {
- *   retry: false,
- *   journal: new Map()
- * })
- * Effect.runSync(runnable) // => "Transaction complete"
+ * Effect.runSync(program) // => [1, undefined, 0, 0]
  * ```
  *
+ * @see {@link tx} for the outermost transaction boundary that creates this service
+ * @see {@link TransactionMeta} for the journal and attempt metadata
+ *
+ * @stability stable
  * @category transactions
  * @since 4.0.0
  */
 export class Transaction extends Context.Service<
   Transaction,
-  {
-    retry: boolean
-    readonly journal: Map<
-      TxRef<any>,
-      {
-        readonly version: number
-        value: any
-        written: boolean
-      }
-    >
-  }
+  TransactionMeta
 >()("effect/Effect/Transaction") {}
 
 /**
@@ -14610,6 +16332,7 @@ export class Transaction extends Context.Service<
  * output // => ["Transaction sum: 30", "Final ref1: 10", "Final ref2: 20"]
  * ```
  *
+ * @stability stable
  * @category transactions
  * @since 4.0.0
  */
@@ -14617,45 +16340,77 @@ export const tx = <A, E, R>(
   effect: Effect<A, E, R>
 ): Effect<A, E, Exclude<R, Transaction>> =>
   withFiber((fiber) => {
-    let state = Context.getOrUndefined(fiber.context, Transaction)
-    if (state) {
+    const state = Context.getOrUndefined(fiber.context, Transaction)
+    if (state && !completedTransactions.has(state)) {
       return effect as Effect<A, E, Exclude<R, Transaction>>
     }
+    const clock = fiber.getRef(internal.ClockRef)
+    const now = clock.currentTimeMillisUnsafe()
     // Create transaction state only at the outermost boundary
-    state = { journal: new Map(), retry: false }
+    const mutable: TransactionMetaInner = {
+      journal: new Map(),
+      retry: false,
+      attempt: 1,
+      retryReason: undefined,
+      start: now,
+      now,
+      elapsed: 0,
+      elapsedSincePrevious: 0
+    }
     let result: Exit.Exit<A, E> | undefined
-    return uninterruptibleMask((restore) =>
-      flatMap(
+    return uninterruptibleMask((restore) => {
+      const run = restore(effect).pipe(
+        provideService(Transaction, mutable),
+        tapCause((cause) => {
+          if (!mutable.retry) return void_
+          // txRetry interrupts the body; any other reason in the cause is a real failure.
+          // Roll back now so the step below fails instead of waiting or rerunning.
+          if (!internal.hasInterruptsOnly(cause)) return sync(() => clearTransaction(mutable))
+          return restore(awaitPendingTransaction(mutable))
+        }),
+        // A body that recovers the txRetry interrupt succeeds with retry still set, so wait here too.
+        tap(() => mutable.retry ? restore(awaitPendingTransaction(mutable)) : void_),
+        exit
+      )
+      return flatMap(
         whileLoop({
           while: () => !result,
-          body: constant(
-            restore(effect).pipe(
-              provideService(Transaction, state),
-              tapCause(() => {
-                if (!state.retry) return void_
-                return restore(awaitPendingTransaction(state))
-              }),
-              exit
-            )
-          ),
+          body: () => {
+            if (mutable.attempt > 1) {
+              stampTransaction(mutable, clock.currentTimeMillisUnsafe())
+            }
+            return run
+          },
           step(exit: Exit.Exit<A, E>) {
-            if (state.retry || !isTransactionConsistent(state)) {
-              return clearTransaction(state)
+            if (mutable.retry || !isTransactionConsistent(mutable)) {
+              mutable.attempt++
+              mutable.retryReason = mutable.retry ? "retry" : "conflict"
+              return clearTransaction(mutable)
             }
             if (Exit.isSuccess(exit)) {
-              commitTransaction(fiber, state)
-            } else {
-              clearTransaction(state)
+              commitTransaction(fiber, mutable)
             }
+            clearTransaction(mutable)
+            completedTransactions.add(mutable)
             result = exit
           }
         }),
         () => result!
       )
-    )
+    })
   })
 
-const isTransactionConsistent = (state: Transaction["Service"]) => {
+// Child fibers inherit the boundary's state, so mark it completed once the
+// boundary finishes and let later `tx` calls start a fresh boundary.
+const completedTransactions = new WeakSet<Transaction["Service"]>()
+
+const stampTransaction = (state: TransactionMetaInner, now: number) => {
+  state.elapsedSincePrevious = now - state.now
+  state.now = now
+  state.elapsed = now - state.start
+}
+
+const isTransactionConsistent = (state: TransactionMeta) => {
   for (const [ref, { version }] of state.journal) {
     if (ref.version !== version) {
       return false
@@ -14664,7 +16419,7 @@ const isTransactionConsistent = (state: Transaction["Service"]) => {
   return true
 }
 
-const awaitPendingTransaction = (state: Transaction["Service"]) =>
+const awaitPendingTransaction = (state: TransactionMeta) =>
   callback<void>((resume) => {
     // Validate the read set and register the waiter in one synchronous step.
     // A commit that landed after the reads has already signalled its waiters
@@ -14689,7 +16444,7 @@ const awaitPendingTransaction = (state: Transaction["Service"]) =>
     return sync(clearPending)
   })
 
-function commitTransaction(fiber: Fiber<unknown, unknown>, state: Transaction["Service"]) {
+function commitTransaction(fiber: Fiber<unknown, unknown>, state: TransactionMeta) {
   for (const [ref, { value, written }] of state.journal) {
     if (!written) continue
     if (!Object.is(value, ref.value)) {
@@ -14703,7 +16458,7 @@ function commitTransaction(fiber: Fiber<unknown, unknown>, state: Transaction["S
   }
 }
 
-function clearTransaction(state: Transaction["Service"]) {
+function clearTransaction(state: TransactionMetaInner) {
   state.retry = false
   state.journal.clear()
 }
@@ -14741,19 +16496,22 @@ function clearTransaction(state: Transaction["Service"]) {
  * await Effect.runPromise(program) // => 1
  * ```
  *
+ * @stability stable
  * @category transactions
  * @since 4.0.0
  */
 export const txRetry: Effect<never, never, Transaction> = flatMap(
   Transaction,
   (state) => {
-    state.retry = true
+    const mutable = state as TransactionMetaInner
+    mutable.retry = true
     return interrupt
   }
 )
 /**
  * Type helpers for converting callback-based functions into `Effect` functions.
  *
+ * @stability stable
  * @category converting
  * @since 4.0.0
  */
@@ -15008,7 +16766,7 @@ type EffectifyArgs<F extends (...args: Array<any>) => any> = Parameters<F> exten
  * **Details**
  *
  * The original function is called with the supplied arguments plus a final
- * callback. A non-null callback error fails the returned effect, while a
+ * callback. A truthy callback error fails the returned effect, while a
  * successful callback value becomes the effect success. Use `onError` to map
  * callback errors and `onSyncError` to turn synchronous throws into typed
  * failures; otherwise synchronous throws become defects.
@@ -15050,6 +16808,7 @@ type EffectifyArgs<F extends (...args: Array<any>) => any> = Parameters<F> exten
  * error.message // => "Failed to process hello: unavailable"
  * ```
  *
+ * @stability stable
  * @category converting
  * @since 4.0.0
  */
@@ -15068,16 +16827,26 @@ export const effectify: {
   (<A>(fn: Function, onError?: (e: any, args: any) => any, onSyncError?: (e: any, args: any) => any) =>
   (...args: Array<any>) =>
     callback<A, globalThis.Error>((resume) => {
+      let synchronous = true
+      let pending: Effect<A, globalThis.Error> | undefined
       try {
         fn(...args, (err: globalThis.Error | null, result: A) => {
-          if (err) {
-            resume(fail(onError ? onError(err, args) : err))
+          const effect = err
+            ? onError ? suspend(() => fail(onError(err, args))) : fail(err)
+            : succeed(result)
+          if (synchronous) {
+            // Keep the first callback result until registration succeeds.
+            pending ??= effect
           } else {
-            resume(succeed(result))
+            resume(effect)
           }
         })
       } catch (err) {
-        resume(onSyncError ? fail(onSyncError(err, args)) : die(err))
+        pending = onSyncError ? fail(onSyncError(err, args)) : die(err)
+      }
+      synchronous = false
+      if (pending) {
+        resume(pending)
       }
     })) as any
 
@@ -15111,6 +16880,7 @@ export const effectify: {
  * // Type 'string' is not assignable to type 'number'
  * ```
  *
+ * @stability stable
  * @category utility types
  * @since 4.0.0
  */
@@ -15144,6 +16914,7 @@ export const satisfiesSuccessType = <A>() => <A2 extends A, E, R>(effect: Effect
  * // Type 'string' is not assignable to type 'ValidationError'
  * ```
  *
+ * @stability stable
  * @category utility types
  * @since 4.0.0
  */
@@ -15174,6 +16945,7 @@ export const satisfiesErrorType = <E>() => <A, E2 extends E, R>(effect: Effect<A
  * // const constrainedInvalid = satisfiesStringServices(invalidEffect)
  * ```
  *
+ * @stability stable
  * @category utility types
  * @since 4.0.0
  */
@@ -15208,6 +16980,7 @@ export const satisfiesServicesType = <R>() => <A, E, R2 extends R>(effect: Effec
  * await Effect.runPromise(Effect.all([mapped, mappedPending])) // => [10, 10]
  * ```
  *
+ * @stability stable
  * @category mapping
  * @since 4.0.0
  */
@@ -15230,6 +17003,9 @@ export const mapEager: {
  * Success effects pass through unchanged because there is no error to
  * transform. Failure effects apply the mapping function immediately, and
  * pending effects fall back to regular `mapError` behavior.
+ *
+ * Maps every typed error in the cause, preserving defects, interrupts and
+ * reason order. Unlike typed recovery, mapping does not convert errors to defects.
  *
  * **Example** (Mapping errors eagerly when possible)
  *
@@ -15255,6 +17031,7 @@ export const mapEager: {
  * output // => [['mapped: original error', 'mapped: error']]
  * ```
  *
+ * @stability stable
  * @category error handling
  * @since 4.0.0
  */
@@ -15276,6 +17053,9 @@ export const mapErrorEager: {
  * Success effects apply `onSuccess` immediately, and failure effects apply
  * `onFailure` immediately. Pending effects fall back to regular `mapBoth`
  * behavior.
+ *
+ * Maps every typed error in the cause, preserving defects, interrupts and
+ * reason order. Unlike typed recovery, mapping does not convert errors to defects.
  *
  * **Example** (Mapping both channels eagerly when possible)
  *
@@ -15301,6 +17081,7 @@ export const mapErrorEager: {
  * output // => [10, "Failed: error"]
  * ```
  *
+ * @stability stable
  * @category mapping
  * @since 4.0.0
  */
@@ -15347,6 +17128,7 @@ export const mapBothEager: {
  * await Effect.runPromise(Effect.all([flatMapped, flatMappedPending])) // => [10, 10]
  * ```
  *
+ * @stability stable
  * @category sequencing
  * @since 4.0.0
  */
@@ -15368,6 +17150,12 @@ export const flatMapEager: {
  * Success effects pass through unchanged because there is no error to catch.
  * Failure effects apply the catch function immediately, and pending effects
  * fall back to regular `catch` behavior.
+ *
+ * **Gotchas**
+ *
+ * If the cause contains a defect, the handler is skipped and every typed error
+ * is converted to a defect, preserving reason order and interrupts. An
+ * interruption alongside a typed error does not prevent recovery.
  *
  * **Example** (Catching failures eagerly when possible)
  *
@@ -15404,6 +17192,7 @@ export const flatMapEager: {
  * output // => [['recovered from: original error', 42, 'recovered from: error']]
  * ```
  *
+ * @stability stable
  * @category error handling
  * @since 4.0.0
  */
@@ -15424,6 +17213,8 @@ export const catchEager: {
  *
  * Executes generator functions eagerly when all yielded effects are synchronous,
  * stopping at the first async effect and deferring to normal execution.
+ * Additional arguments after the generator body act like `pipe` transforms, and
+ * `{ self }` before the body binds `this`, as with {@link fnUntraced}.
  *
  * **Example** (Defining eager untraced effect functions)
  *
@@ -15440,6 +17231,7 @@ export const catchEager: {
  * Effect.runSync(effect) // => "computed eagerly"
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 4.0.0
  */

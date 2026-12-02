@@ -7,6 +7,10 @@
  * and `Layer`, while this module is useful when code needs to create, provide,
  * fork, close, or inspect scopes directly.
  *
+ * By default, closing a scope runs finalizers one at a time, most recently
+ * registered first. A scope with the parallel strategy runs them concurrently.
+ *
+ * @stability stable
  * @since 2.0.0
  */
 
@@ -39,6 +43,7 @@ const CloseableTypeId = effect.ScopeCloseableTypeId
  * Effect.runSync(program) // => [["sequential", "Empty"], "Closed"]
  * ```
  *
+ * @stability stable
  * @category services
  * @since 2.0.0
  */
@@ -68,6 +73,7 @@ export interface Scope {
  * cleanups // => ["Cleanup!"]
  * ```
  *
+ * @stability stable
  * @category models
  * @since 2.0.0
  */
@@ -94,6 +100,7 @@ export interface Closeable extends Scope {
  * Effect.runSync(program) // => ["Empty", "Closed"]
  * ```
  *
+ * @stability stable
  * @since 4.0.0
  */
 export declare namespace State {
@@ -155,8 +162,13 @@ export declare namespace State {
     finalizers: Map<{}, (exit: Exit<any, any>) => Effect<void>> | undefined
   }
   /**
-   * Represents a closed scope state where finalizers have been executed
-   * and the scope is no longer accepting new resources.
+   * Represents a closed scope state where the scope is no longer accepting
+   * new resources.
+   *
+   * **Details**
+   *
+   * The scope enters this state when closing starts, so its finalizers may
+   * still be running.
    *
    * **Example** (Inspecting a closed scope state)
    *
@@ -208,13 +220,15 @@ export declare namespace State {
  * cleanups // => ["Cleanup"]
  * ```
  *
+ * @stability stable
  * @category services
  * @since 2.0.0
  */
 export const Scope: Context.Service<Scope, Scope> = effect.scopeTag
 
 /**
- * Creates a new `Scope` with the specified finalizer strategy.
+ * Creates a scope with the given finalizer strategy, defaulting to
+ * `"sequential"`.
  *
  * **Example** (Creating a scope)
  *
@@ -233,6 +247,7 @@ export const Scope: Context.Service<Scope, Scope> = effect.scopeTag
  * cleanups // => ["Cleanup 2", "Cleanup 1"]
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
@@ -240,8 +255,7 @@ export const make: (finalizerStrategy?: "sequential" | "parallel") => Effect<Clo
 
 /**
  * Creates a new `Scope` synchronously without wrapping it in an `Effect`.
- * This is useful when you need a scope immediately but should be used with caution
- * as it doesn't provide the same safety guarantees as the `Effect`-wrapped version.
+ * The finalizer strategy defaults to `"sequential"`.
  *
  * **When to use**
  *
@@ -264,6 +278,7 @@ export const make: (finalizerStrategy?: "sequential" | "parallel") => Effect<Clo
  * cleanups // => ["Cleanup"]
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 4.0.0
  */
@@ -303,6 +318,7 @@ export const makeUnsafe: (finalizerStrategy?: "sequential" | "parallel") => Clos
  * events // => ["working", "cleanup"]
  * ```
  *
+ * @stability stable
  * @category combinators
  * @since 4.0.0
  */
@@ -341,6 +357,7 @@ export const provide: {
  * exits // => [Exit.void]
  * ```
  *
+ * @stability stable
  * @category combinators
  * @since 2.0.0
  */
@@ -375,6 +392,7 @@ export const addFinalizerExit: (scope: Scope, finalizer: (exit: Exit<any, any>) 
  * events // => ["work", "cleanup 3", "cleanup 2", "cleanup 1"]
  * ```
  *
+ * @stability stable
  * @category combinators
  * @since 2.0.0
  */
@@ -408,6 +426,7 @@ export const addFinalizer: (scope: Scope, finalizer: Effect<unknown>) => Effect<
  * cleanups // => ["child", "parent"]
  * ```
  *
+ * @stability stable
  * @category combinators
  * @since 2.0.0
  */
@@ -449,6 +468,7 @@ export const fork: (
  * cleanups // => ["child", "parent"]
  * ```
  *
+ * @stability stable
  * @category combinators
  * @since 4.0.0
  */
@@ -464,10 +484,18 @@ export const forkUnsafe: (scope: Scope, finalizerStrategy?: "sequential" | "para
  *
  * **Details**
  *
- * Finalizers run in the scope's configured order and receive the supplied
- * `Exit`.
+ * Each finalizer receives the supplied `Exit`. A sequential scope runs them
+ * one at a time in reverse registration order; a parallel scope runs them
+ * concurrently.
+ *
  * By default, finalizers run uninterruptibly, so interrupting the closing fiber
- * waits for them to finish; a finalizer can explicitly restore interruptibility.
+ * waits for them to finish. A finalizer can use `Effect.interruptible` to
+ * allow interruption within part of its cleanup.
+ *
+ * **Gotchas**
+ *
+ * Closing a scope that is already closed returns immediately, even when the
+ * finalizers of an earlier close are still running.
  *
  * **Example** (Running scope finalizers)
  *
@@ -488,6 +516,7 @@ export const forkUnsafe: (scope: Scope, finalizerStrategy?: "sequential" | "para
  * events // => ["work", "memory", "file", "database"]
  * ```
  *
+ * @stability stable
  * @category combinators
  * @since 2.0.0
  */
@@ -515,6 +544,7 @@ export const close: <A, E>(self: Closeable, exit: Exit<A, E>) => Effect<void> = 
  *
  * @see {@link close} for the usual effectful close operation that always returns an `Effect`
  *
+ * @stability stable
  * @category unsafe
  * @since 4.0.0
  */
@@ -539,6 +569,7 @@ export const closeUnsafe: <A, E>(self: Closeable, exit_: Exit<A, E>) => Effect<v
  * @see `provide` for providing a scope without closing it automatically
  * @see `Effect.scoped` for creating and closing a fresh scope around a workflow
  *
+ * @stability stable
  * @category combinators
  * @since 2.0.0
  */

@@ -7,10 +7,18 @@
  * for queued tasks, and references for tuning or disabling automatic scheduler
  * yields.
  *
+ * @stability stable
  * @since 2.0.0
  */
 import * as Context from "./Context.ts"
 import type * as Fiber from "./Fiber.ts"
+import {
+  defaultMaxOpsBeforeYield,
+  defaultPreventSchedulerYield,
+  MaxOpsBeforeYieldKey,
+  PreventSchedulerYieldKey,
+  SchedulerKey
+} from "./internal/fiberCachedKeys.ts"
 
 /**
  * A scheduler manages the execution of Effect fibers by controlling when queued
@@ -26,6 +34,7 @@ import type * as Fiber from "./Fiber.ts"
  * priorities, and decides when fibers should yield control after consuming
  * their operation budget.
  *
+ * @stability stable
  * @category services
  * @since 2.0.0
  */
@@ -51,6 +60,7 @@ export interface Scheduler {
  * already scheduled tasks. Lower priority numbers run first, and equal
  * priorities run in FIFO order.
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -58,6 +68,16 @@ export interface SchedulerDispatcher {
   scheduleTask(task: () => void, priority: number): void
   flush(): void
 }
+
+let defaultScheduler: Scheduler | undefined
+
+/**
+ * The scheduler of fibers whose context provides none. `Scheduler` resolves to
+ * the same instance, so a fiber and `Context.get` agree on the scheduler in use.
+ *
+ * @internal
+ */
+export const getDefaultScheduler = (): Scheduler => (defaultScheduler ??= new MixedScheduler())
 
 /**
  * Context reference for the scheduler used by the Effect runtime.
@@ -72,13 +92,16 @@ export interface SchedulerDispatcher {
  * The default value creates a `MixedScheduler`. Provide this service to
  * customize execution mode, task dispatching, or yield behavior.
  *
+ * @stability stable
  * @category services
  * @since 2.0.0
  */
-export const Scheduler: Context.Reference<Scheduler> = Context.Reference<Scheduler>("effect/Scheduler", {
-  fiberCached: true,
-  defaultValue: () => new MixedScheduler()
-})
+export const Scheduler: Context.Reference<Scheduler> = Context.shareDefaultValue(
+  Context.Reference<Scheduler>(SchedulerKey, {
+    defaultValue: () => new MixedScheduler()
+  }),
+  getDefaultScheduler
+)
 
 const setMicrotask = (f: () => void) => {
   let cancelled = false
@@ -156,6 +179,16 @@ class PriorityBuckets {
  * operation counts to decide when fibers should yield, and is the default
  * scheduler implementation.
  *
+ * **Gotchas**
+ *
+ * On Cloudflare Workers, request-owned scheduler timers can be discarded,
+ * leaving shared fibers suspended. Use `new MixedScheduler("sync")` for the
+ * whole application; see `HttpRouter.toWebHandler` for a recipe.
+ * Sync mode does not yield to the event loop: CPU-heavy work delays other
+ * requests, and I/O-polling loops can exhaust the CPU limit. It does not fix
+ * request-owned timers (such as `Effect.sleep`) or request-bound async contexts.
+ *
+ * @stability stable
  * @category models
  * @since 2.0.0
  */
@@ -273,12 +306,12 @@ class MixedSchedulerDispatcher implements SchedulerDispatcher {
  *
  * @see {@link PreventSchedulerYield} for bypassing scheduler yield checks entirely rather than tuning the operation budget
  *
+ * @stability stable
  * @category services
  * @since 4.0.0
  */
-export const MaxOpsBeforeYield = Context.Reference<number>("effect/Scheduler/MaxOpsBeforeYield", {
-  fiberCached: true,
-  defaultValue: () => 2048
+export const MaxOpsBeforeYield = Context.Reference<number>(MaxOpsBeforeYieldKey, {
+  defaultValue: () => defaultMaxOpsBeforeYield
 })
 
 /**
@@ -299,10 +332,10 @@ export const MaxOpsBeforeYield = Context.Reference<number>("effect/Scheduler/Max
  * @see {@link MaxOpsBeforeYield} for tuning yield frequency without disabling yield checks
  * @see {@link Scheduler} for providing custom scheduler yield behavior
  *
+ * @stability stable
  * @category services
  * @since 4.0.0
  */
-export const PreventSchedulerYield = Context.Reference<boolean>("effect/Scheduler/PreventSchedulerYield", {
-  fiberCached: true,
-  defaultValue: () => false
+export const PreventSchedulerYield = Context.Reference<boolean>(PreventSchedulerYieldKey, {
+  defaultValue: () => defaultPreventSchedulerYield
 })

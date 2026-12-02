@@ -6,11 +6,11 @@ import {
   Data,
   Duration,
   Effect,
-  type ExecutionPlan,
+  ExecutionPlan,
   Exit,
   Fiber,
   HashMap,
-  type Layer,
+  Layer,
   Metric,
   type Option,
   pipe,
@@ -452,6 +452,129 @@ describe("Effect.catchReasons", () => {
     )
     expect(result).type.toBe<Effect.Effect<string, OtherError | SimpleError>>()
   })
+
+  it("removes the parent error when handlers are exhaustive", () => {
+    const cases = {
+      RateLimitError: () => Effect.succeed(1),
+      QuotaExceededError: () => Effect.succeed(2),
+      UnknownAiModelError: () => Effect.fail(new SimpleError({ code: 1 }))
+    }
+    const dataLast = pipe(mixedEffect, Effect.catchReasons("AiError", cases))
+    const dataFirst = Effect.catchReasons(mixedEffect, "AiError", cases)
+    expect(dataLast).type.toBe<Effect.Effect<string | number, OtherError | SimpleError>>()
+    expect(dataFirst).type.toBe<Effect.Effect<string | number, OtherError | SimpleError>>()
+  })
+
+  it("keeps the parent error when coverage is not guaranteed", () => {
+    const partial = { RateLimitError: () => Effect.succeed(1) }
+    const optionalCases = {} as {
+      readonly RateLimitError: () => Effect.Effect<number>
+      readonly QuotaExceededError: () => Effect.Effect<number>
+      readonly UnknownAiModelError?: () => Effect.Effect<number>
+    }
+    const unionCases = {} as
+      | {
+        readonly RateLimitError: () => Effect.Effect<number>
+        readonly QuotaExceededError?: () => Effect.Effect<number>
+        readonly UnknownAiModelError?: () => Effect.Effect<number>
+      }
+      | {
+        readonly RateLimitError?: () => Effect.Effect<number>
+        readonly QuotaExceededError: () => Effect.Effect<number>
+        readonly UnknownAiModelError: () => Effect.Effect<number>
+      }
+    const maybeOrElse = undefined as (() => Effect.Effect<number>) | undefined
+    type ReasonlessVariant = { readonly _tag: "AiError"; readonly message: string }
+    const mixedVariant = {} as Effect.Effect<
+      string,
+      { readonly _tag: "AiError"; readonly reason: RateLimitError } | ReasonlessVariant
+    >
+    type OtherAiError = { readonly _tag: "OtherAiError"; readonly reason: RateLimitError }
+    const unionParent = {} as Effect.Effect<
+      string,
+      { readonly _tag: "AiError"; readonly reason: RateLimitError } | OtherAiError
+    >
+    const unionTag = "AiError" as "AiError" | "OtherAiError"
+    const patternCases: Record<`${string}Error`, () => Effect.Effect<number>> = {}
+    type PatternParent = { readonly _tag: `Err${string}`; readonly reason: RateLimitError }
+    const patternParent = {} as Effect.Effect<string, PatternParent>
+    const disjointCases = {} as
+      | { readonly RateLimitError: () => Effect.Effect<never, SimpleError> }
+      | { readonly QuotaExceededError: () => Effect.Effect<number> }
+
+    expect(Effect.catchReasons(mixedEffect, "AiError", partial)).type.toBe<
+      Effect.Effect<string | number, AiError | OtherError>
+    >()
+    expect(pipe(mixedEffect, Effect.catchReasons("AiError", optionalCases))).type.toBe<
+      Effect.Effect<string | number, AiError | OtherError>
+    >()
+    expect(Effect.catchReasons(mixedEffect, "AiError", unionCases)).type.toBe<
+      Effect.Effect<string | number, AiError | OtherError>
+    >()
+    expect(pipe(mixedEffect, Effect.catchReasons("AiError", partial, undefined))).type.toBe<
+      Effect.Effect<string | number, AiError | OtherError>
+    >()
+    expect(Effect.catchReasons(mixedEffect, "AiError", partial, maybeOrElse)).type.toBe<
+      Effect.Effect<string | number, AiError | OtherError>
+    >()
+    expect(Effect.catchReasons(mixedVariant, "AiError", { RateLimitError: () => Effect.succeed(1) })).type.toBe<
+      Effect.Effect<string | number, ReasonlessVariant>
+    >()
+    expect(Effect.catchReasons(unionParent, unionTag, { RateLimitError: () => Effect.succeed(1) })).type.toBe<
+      Effect.Effect<string | number, { readonly _tag: "AiError"; readonly reason: RateLimitError } | OtherAiError>
+    >()
+    expect(Effect.catchReasons(mixedEffect, "AiError", patternCases)).type.toBe<
+      Effect.Effect<string | number, AiError | OtherError>
+    >()
+    expect(
+      Effect.catchReasons(patternParent, "Err1" as PatternParent["_tag"], { RateLimitError: () => Effect.succeed(1) })
+    ).type.toBe<
+      Effect.Effect<string | number, PatternParent>
+    >()
+    expect(Effect.catchReasons(aiEffect, "AiError", disjointCases)).type.toBe<
+      Effect.Effect<string | number, AiError | SimpleError>
+    >()
+  })
+
+  it("supports explicit generic type arguments", () => {
+    expect(
+      Effect.catchReasons<string, AiError, never, "AiError", {}, never, SimpleError, never>(
+        aiEffect,
+        "AiError",
+        {},
+        () => Effect.fail(new SimpleError({ code: 1 }))
+      )
+    ).type.toBe<Effect.Effect<string, SimpleError>>()
+    expect(
+      Effect.catchReasons<string, AiError, never, "AiError", {}, number, never, never>(
+        aiEffect,
+        "AiError",
+        {},
+        undefined
+      )
+    ).type.toBe<Effect.Effect<string | number, AiError>>()
+    expect(
+      pipe(
+        aiEffect,
+        Effect.catchReasons<"AiError", AiError, {}, never, SimpleError, never>(
+          "AiError",
+          {},
+          () => Effect.fail(new SimpleError({ code: 1 }))
+        )
+      )
+    ).type.toBe<Effect.Effect<string, SimpleError>>()
+    expect(
+      pipe(aiEffect, Effect.catchReasons<"AiError", AiError, {}, number, never, never>("AiError", {}, undefined))
+    ).type.toBe<Effect.Effect<string | number, AiError>>()
+  })
+
+  it("behaves like unwrapReason with empty cases and a failing orElse", () => {
+    const unwrapped = pipe(mixedEffect, Effect.unwrapReason("AiError"))
+    const dataLast = pipe(mixedEffect, Effect.catchReasons("AiError", {}, (reason) => reason))
+    const dataFirst = Effect.catchReasons(mixedEffect, "AiError", {}, (reason) => reason)
+    expect(dataLast).type.toBe<typeof unwrapped>()
+    expect(dataFirst).type.toBe<typeof unwrapped>()
+  })
 })
 
 describe("Effect.catchTag", () => {
@@ -466,6 +589,50 @@ describe("Effect.catchTag", () => {
   it("removes the handled error in data-first usage when orElse is omitted", () => {
     const result = Effect.catchTag(mixedEffect, "AiError", () => Effect.succeed("ok"))
     expect(result).type.toBe<Effect.Effect<string, OtherError>>()
+  })
+
+  it("preserves tagged errors for an inline Effect.map in data-first usage", () => {
+    const scalar = Effect.catchTag(
+      Effect.map(mixedEffect, (s) => s.length),
+      "AiError",
+      (error) => {
+        expect(error).type.toBe<AiError>()
+        return Effect.succeed(0)
+      }
+    )
+    expect(scalar).type.toBe<Effect.Effect<number, OtherError>>()
+
+    const array = Effect.catchTag(
+      Effect.map(mixedEffect, (s) => s.length),
+      ["AiError", "OtherError"],
+      (error) => {
+        expect(error).type.toBe<AiError | OtherError>()
+        return Effect.succeed(0)
+      }
+    )
+    expect(array).type.toBe<Effect.Effect<number>>()
+
+    const withOrElse = Effect.catchTag(
+      Effect.map(mixedEffect, (s) => s.length),
+      "AiError",
+      () => Effect.succeed(0),
+      (error) => {
+        expect(error).type.toBe<OtherError>()
+        return Effect.fail(new SimpleError({ code: 1 }))
+      }
+    )
+    expect(withOrElse).type.toBe<Effect.Effect<number, SimpleError>>()
+  })
+
+  it("rejects unknown tags and unknown error channels in data-first usage", () => {
+    expect(Effect.catchTag).type.not.toBeCallableWith(mixedEffect, "UnknownError", () => Effect.succeed("ok"))
+    expect(Effect.catchTag).type.not.toBeCallableWith(
+      mixedEffect,
+      ["AiError", "UnknownError"],
+      () => Effect.succeed("ok")
+    )
+    const source = Effect.fail<unknown>({ _tag: "Oops" })
+    expect(Effect.catchTag).type.not.toBeCallableWith(source, "Oops", () => Effect.succeed(0))
   })
 
   it("handles an array of tags", () => {
@@ -595,6 +762,27 @@ describe("Effect.catchIf", () => {
       Effect.catchIf((e): e is AiError => e._tag === "AiError", () => Effect.fail(new SimpleError({ code: 1 })))
     )
     expect(_program).type.toBe<Effect.Effect<string, SimpleError>>()
+  })
+
+  it("supports unknown refinement input in data-first usage", () => {
+    const result = Effect.catchIf(
+      mixedEffect,
+      (e: unknown): e is AiError => e instanceof AiError,
+      () => Effect.succeed("ok")
+    )
+    expect(result).type.toBe<Effect.Effect<string, OtherError>>()
+  })
+
+  it("does not widen to unknown with unrelated refinement in data-first usage", () => {
+    const result = Effect.catchIf(
+      mixedEffect,
+      (e: unknown): e is { _tag: "Whatever" } => (e as { _tag: string })._tag === "Whatever",
+      (e) => {
+        expect(e).type.toBe<AiError | OtherError>()
+        return Effect.succeed(12 as const)
+      }
+    )
+    expect(result).type.toBe<Effect.Effect<string | 12, AiError | OtherError>>()
   })
 })
 
@@ -810,6 +998,29 @@ describe("Effect.unwrapReason", () => {
     expect(result).type.toBe<
       Effect.Effect<string, RateLimitError | QuotaExceededError | UnknownAiModelError | OtherError>
     >()
+  })
+})
+
+describe("Effect.fnUntraced", () => {
+  it("with self", () => {
+    const fn = Effect.fnUntraced({ self: { value: 1 } }, function*(amount: number) {
+      return yield* Effect.fail(this.value + amount)
+    })
+    expect(fn).type.toBe<(amount: number) => Effect.Effect<never, number, never>>()
+  })
+
+  it("with self and pipe arguments", () => {
+    const fn = Effect.fnUntraced(
+      { self: { value: 1 } },
+      function*(amount: number) {
+        return this.value + amount
+      },
+      Effect.map((x) => {
+        expect(x).type.toBe<number>()
+        return String(x)
+      })
+    )
+    expect(fn).type.toBe<(amount: number) => Effect.Effect<string, never, never>>()
   })
 })
 
@@ -1073,6 +1284,37 @@ describe("Unify.unify", () => {
 })
 
 describe("all", () => {
+  it("checks symbol fields and accepts object type aliases", () => {
+    const key = Symbol()
+    type Fields = {
+      text: typeof string
+      [key]: typeof number
+    }
+    const fields: Fields = { text: string, [key]: number }
+    expect(Effect.all(fields)).type.toBe<
+      Effect.Effect<{ text: string; [key]: number }, "err-1" | "err-2", "dep-1" | "dep-2">
+    >()
+    expect(Effect.all(fields, { mode: "result" })).type.toBe<
+      Effect.Effect<
+        { text: Result.Result<string, "err-1">; [key]: Result.Result<number, "err-2"> },
+        never,
+        "dep-1" | "dep-2"
+      >
+    >()
+    expect(Effect.all(fields, { discard: true })).type.toBe<
+      Effect.Effect<void, "err-1" | "err-2", "dep-1" | "dep-2">
+    >()
+    type IndexedFields = {
+      [key: string]: typeof number
+    }
+    const indexed: IndexedFields = { value: number }
+    expect(Effect.all(indexed)).type.toBe<Effect.Effect<{ [key: string]: number }, "err-2", "dep-2">>()
+    expect(Effect.all).type.not.toBeCallableWith({ [key]: 42 })
+    expect(Effect.all).type.not.toBeCallableWith(42)
+    expect(Effect.all).type.not.toBeCallableWith("value")
+    expect(Effect.all).type.not.toBeCallableWith({ text: string, [key]: 42 }, { discard: true })
+  })
+
   it("tuple", () => {
     expect(Effect.all([string, number])).type.toBe<
       Effect.Effect<[string, number], "err-1" | "err-2", "dep-1" | "dep-2">
@@ -1439,6 +1681,44 @@ describe("Effect.withExecutionPlan", () => {
     const result = Effect.withExecutionPlan(self, plan)
     expect(result).type.toBe<Effect.Effect<number, string, "other-dep" | "plan-dep">>()
   })
+
+  it("tracks predicate errors and requirements with an unconditional fallback", () => {
+    class Dep extends Context.Service<Dep, number>()("Dep") {}
+    const predicatePlan = ExecutionPlan.make({
+      provide: Layer.empty,
+      while: () => Effect.flatMap(Dep, () => Effect.fail("predicate-failed" as const))
+    }, { provide: Layer.empty })
+    const result = Effect.withExecutionPlan(Effect.fail("operation-failed" as const), predicatePlan)
+    expect(result).type.toBe<Effect.Effect<never, "operation-failed" | "predicate-failed", Dep>>()
+  })
+
+  it("tracks layer requirements with a context fallback", () => {
+    class Dep extends Context.Service<Dep, number>()("Dep") {}
+    const layerPlan = ExecutionPlan.make({
+      provide: Layer.effect(Dep, Effect.flatMap(Dep, () => Effect.fail("layer-failed" as const)))
+    }, { provide: Context.empty() })
+    const result = Effect.withExecutionPlan(Effect.fail("operation-failed" as const), layerPlan)
+    expect(result).type.toBe<Effect.Effect<never, "operation-failed" | "layer-failed", Dep>>()
+  })
+
+  it("tracks schedule errors and requirements with an unscheduled fallback", () => {
+    class PolicyService extends Context.Service<PolicyService, number>()("PolicyService") {}
+    const schedulePlan = ExecutionPlan.make({
+      provide: Layer.empty,
+      schedule: Schedule.map(
+        Schedule.forever,
+        () => Effect.flatMap(PolicyService, () => Effect.fail("policy-failed" as const))
+      )
+    }, { provide: Layer.empty })
+    const result = Effect.withExecutionPlan(Effect.fail("operation-failed" as const), schedulePlan)
+    expect(result).type.toBe<Effect.Effect<never, "operation-failed" | "policy-failed", PolicyService>>()
+    const capturedResult = Effect.flatMap(schedulePlan.captureRequirements, (captured) => {
+      const result = Effect.withExecutionPlan(Effect.fail("operation-failed" as const), captured)
+      expect(result).type.toBe<Effect.Effect<never, "operation-failed" | "policy-failed">>()
+      return result
+    })
+    expect(capturedResult).type.toBe<Effect.Effect<never, "operation-failed" | "policy-failed", PolicyService>>()
+  })
 })
 
 describe("Effect.cachedWithTTL", () => {
@@ -1458,6 +1738,26 @@ describe("Effect.cachedWithTTL", () => {
     }))
 
     expect(cached).type.toBe<Effect.Effect<Effect.Effect<number, "err-2", "dep-2">>>()
+  })
+})
+
+describe("Effect.cachedInvalidateWithTTL", () => {
+  it("data-first", () => {
+    const cached = Effect.cachedInvalidateWithTTL(number, (exit) => {
+      expect(exit).type.toBe<Exit.Exit<number, "err-2">>()
+      return Exit.isSuccess(exit) ? Duration.seconds(exit.value) : 0
+    })
+
+    expect(cached).type.toBe<Effect.Effect<[Effect.Effect<number, "err-2", "dep-2">, Effect.Effect<void>]>>()
+  })
+
+  it("data-last", () => {
+    const cached = number.pipe(Effect.cachedInvalidateWithTTL((exit) => {
+      expect(exit).type.toBe<Exit.Exit<number, "err-2">>()
+      return Exit.isSuccess(exit) ? "1 second" : 0
+    }))
+
+    expect(cached).type.toBe<Effect.Effect<[Effect.Effect<number, "err-2", "dep-2">, Effect.Effect<void>]>>()
   })
 })
 
