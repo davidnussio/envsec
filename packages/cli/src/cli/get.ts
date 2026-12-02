@@ -22,42 +22,14 @@ export const getCommand = Command.make(
       const ctx = yield* requireContext;
       const jsonMode = yield* isJsonOutput;
 
+      const value = yield* SecretStore.get(ctx, key);
+
       if (quiet) {
-        const value = yield* SecretStore.get(ctx, key).pipe(
-          Effect.catchTag("SecretNotFoundError", (err) =>
-            Effect.gen(function* reportMissing() {
-              if (err.message.includes("missing from the OS keychain")) {
-                yield* Console.error(
-                  `${stderrUi.icons.warning} ${err.message}`
-                );
-                yield* Console.error(
-                  `${stderrUi.icons.info} To clean up stale metadata, run: ${stderrUi.yellow(`envsec delete -c ${ctx} ${key}`)}`
-                );
-              }
-              return yield* Effect.fail(err);
-            })
-          )
-        );
         yield* Console.log(value);
         return;
       }
 
       const meta = yield* SecretStore.getMetadata(ctx, key);
-      const value = yield* SecretStore.get(ctx, key).pipe(
-        Effect.catchTag("SecretNotFoundError", (err) =>
-          Effect.gen(function* reportMissing() {
-            if (err.message.includes("missing from the OS keychain")) {
-              yield* Console.error(
-                `${stderrUi.icons.warning} Secret ${stderrUi.bold(`"${key}"`)} has metadata but is missing from the OS keychain.`
-              );
-              yield* Console.error(
-                `${stderrUi.icons.info} To clean up stale metadata, run: ${stderrUi.yellow(`envsec delete -c ${ctx} ${key}`)}`
-              );
-            }
-            return yield* Effect.fail(err);
-          })
-        )
-      );
 
       if (jsonMode) {
         yield* Console.log(

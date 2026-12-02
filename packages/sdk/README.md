@@ -138,6 +138,7 @@ When injecting into `process.env`, keys are converted to `UPPER_SNAKE_CASE`:
 | `api.token`       | `API_TOKEN`          |
 | `db.connection`   | `DB_CONNECTION`      |
 | `redis.cache-url` | `REDIS_CACHE_URL`    |
+| `1pw.token`       | `_1PW_TOKEN`         |
 
 ## License
 

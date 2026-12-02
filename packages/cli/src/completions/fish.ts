@@ -135,8 +135,8 @@ complete -c envsec -n __envsec_needs_command -a search -d 'Search contexts or se
 complete -c envsec -n __envsec_needs_command -a list -d 'List secrets or contexts'
 complete -c envsec -n __envsec_needs_command -a run -d 'Execute command with secrets'
 complete -c envsec -n __envsec_needs_command -a env -d 'Export secrets as env vars'
-complete -c envsec -n __envsec_needs_command -a env-file -d 'Export secrets to .env file'
-complete -c envsec -n __envsec_needs_command -a load -d 'Import from .env file'
+complete -c envsec -n __envsec_needs_command -a env-file -d 'Export secrets to .env or JSON file'
+complete -c envsec -n __envsec_needs_command -a load -d 'Import from .env or JSON file'
 complete -c envsec -n __envsec_needs_command -a rescue -d 'Find .env files and secure their secrets'
 complete -c envsec -n __envsec_needs_command -a cmd -d 'Saved command management'
 complete -c envsec -n __envsec_needs_command -a audit -d 'Check expired secrets'
@@ -177,11 +177,12 @@ complete -c envsec -n '__envsec_using_command env' -l unset -s u -d 'Output unse
 
 # env-file
 complete -c envsec -n '__envsec_using_command env-file' -l output -s o -r -F -d 'Output file'
+complete -c envsec -n '__envsec_using_command env-file' -l format -r -f -a 'dotenv json' -d 'Output format'
 
 # load
-complete -c envsec -n '__envsec_using_command load' -l input -s i -r -F -d 'Input .env file'
+complete -c envsec -n '__envsec_using_command load' -l input -s i -r -F -d 'Input .env or JSON file, - for stdin'
+complete -c envsec -n '__envsec_using_command load' -l format -r -f -a 'auto dotenv json' -d 'Input format'
 complete -c envsec -n '__envsec_using_command load' -l force -s f -d 'Overwrite existing secrets'
-complete -c envsec -n '__envsec_using_command load' -l batch -s b -d 'Batch mode'
 
 # rescue
 complete -c envsec -n '__envsec_using_command rescue' -x -a '(__fish_complete_directories)' -d 'Directory to scan'
@@ -224,6 +225,7 @@ complete -c envsec -n '__envsec_using_command secret' -l expires -s e -x -d 'Exp
 complete -c envsec -n '__envsec_using_command secret' -l alphanumeric -s a -d 'Alphanumeric only'
 complete -c envsec -n '__envsec_using_command secret' -l special -s s -d 'Include special characters'
 complete -c envsec -n '__envsec_using_command secret' -l all-chars -s A -d 'Printable ASCII except space and backslash'
+complete -c envsec -n '__envsec_using_command secret' -l show -d 'Also print the stored value'
 
 # shell
 complete -c envsec -n '__envsec_using_command shell' -l shell -s s -x -a 'bash zsh fish powershell' -d 'Shell to spawn'

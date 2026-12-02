@@ -69,6 +69,8 @@ const handler = Effect.fn("handler")(function* handler({
   }
 
   const keyValue = key.value;
+  // Fails with SecretNotFoundError: a typo must not report a removal.
+  yield* SecretStore.getMetadata(ctx, keyValue);
 
   if (!yes) {
     const confirmed = yield* readConfirmation(

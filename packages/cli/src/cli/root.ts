@@ -2,7 +2,8 @@ import { ContextName } from "@envsec/core";
 import { Effect, Option, Schema } from "effect";
 import { Command, Flag as Options } from "effect/cli";
 
-const decodeContext = Schema.decodeEffect(ContextName);
+/** Validate a context name given outside --context (e.g. `copy --to`). */
+export const decodeContext = Schema.decodeEffect(ContextName);
 
 const contextFlag = Options.String("context").pipe(
   Options.withAlias("c"),

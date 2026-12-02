@@ -19,7 +19,7 @@ Secure environment secrets management using native OS credential stores.
 - Save and rerun commands with `cmd` (search, list, run, delete)
 - Export secrets to `.env` files (with generation tracking via `audit`)
 - Export secrets as shell environment variables (`eval "$(envsec env)"`)
-- Load secrets from `.env` files (with conflict detection)
+- Load secrets from `.env` or JSON files (with conflict detection)
 - Rescue every plaintext `.env` file in a directory tree into the keychain (`envsec rescue ~/projects --import`)
 - Share secrets encrypted with GPG for team members
 - Interactive terminal UI (`envsec tui`) for managing secrets without memorizing commands
@@ -434,7 +434,8 @@ envsec cmd delete deploy
 
 Export all secrets from a context to a `.env` file.
 
-- `--output`, `-o` — Output file path (default: `.env`)
+- `--output`, `-o` — Output file path (default: `.env`, or `secrets.json` with `--format json`)
+- `--format` — `dotenv` (default) or `json`
 
 ```bash
 # Creates .env with all secrets from the context
@@ -444,7 +445,14 @@ envsec -c myapp.dev env-file
 envsec -c myapp.dev env-file --output .env.local
 ```
 
-Keys are converted to `UPPER_SNAKE_CASE` (e.g. `api.token` → `API_TOKEN`).
+Keys become variable names a shell accepts: uppercase, with dots and hyphens turned into underscores and a `_` in front of a leading digit (`api.token` → `API_TOKEN`, `api-key` → `API_KEY`, `1pw.token` → `_1PW_TOKEN`). If two keys of the context end up with the same name (`api-key` and `api.key`), the command fails and names them instead of exporting one of the two values.
+
+That mapping does not round-trip (`API_KEY` is loaded back as `api.key`). For a copy that `load` reads back exactly, write JSON: the keys are kept as they are.
+
+```bash
+envsec -c myapp.dev env-file --format json          # writes secrets.json
+envsec -c other.ctx load --input secrets.json       # same keys, same values
+```
 
 ### Export secrets as environment variables
 
@@ -468,7 +476,7 @@ eval "$(envsec -c myapp.dev env --unset)"
 envsec -c myapp.dev env --unset --shell fish
 ```
 
-Supported shells: `bash` (default), `zsh`, `fish`, `powershell`. Keys are converted to `UPPER_SNAKE_CASE` (e.g. `api.token` → `API_TOKEN`). Output goes to stdout so it can be piped to `eval` or sourced directly — no file is written to disk.
+Supported shells: `bash` (default), `zsh`, `fish`, `powershell`. Keys are converted to `UPPER_SNAKE_CASE` as for `env-file` (e.g. `api.token` → `API_TOKEN`, `api-key` → `API_KEY`). Output goes to stdout so it can be piped to `eval` or sourced directly — no file is written to disk.
 
 ### Start a secrets-scoped shell session
 
@@ -506,13 +514,13 @@ envsec -c myapp.dev shell --quiet
 
 The variable `ENVSEC_CONTEXT` is always set inside the session, so you can reference it in scripts or prompt customizations.
 
-### Load secrets from a .env file
+### Load secrets from a .env or JSON file
 
-Import secrets from a `.env` file into a context.
+Import secrets from a `.env` or JSON file into a context.
 
-- `--input`, `-i` — Input `.env` file path (default: `.env`)
+- `--input`, `-i` — Input file path, or `-` to read from stdin (default: `.env`)
+- `--format` — `auto` (default), `dotenv` or `json`
 - `--force`, `-f` — Overwrite existing secrets without prompting
-- `--batch`, `-b` — Batch mode: defer database persistence until all secrets are imported
 
 ```bash
 # Import secrets from .env into the context
@@ -525,7 +533,19 @@ envsec -c myapp.dev load --input .env.local
 envsec -c myapp.dev load --force
 ```
 
-Keys are converted from `UPPER_SNAKE_CASE` to `dotted.lowercase` (e.g. `API_TOKEN` → `api.token`). If a key already exists, it is skipped with a warning unless `--force` (`-f`) is provided.
+Dotenv names are converted from `UPPER_SNAKE_CASE` to `dotted.lowercase` (e.g. `API_TOKEN` → `api.token`). If a key already exists, it is skipped with a warning unless `--force` (`-f`) is provided.
+
+JSON works too: an object whose keys are the secret keys, used as written. Nested objects are flattened with dots. The payload of `share --json` is accepted as well. The format is detected from the content (`--format json` or `--format dotenv` to force it), and `--input -` reads from stdin, so other tools can pipe straight in.
+
+```bash
+# secrets.json: { "api.token": "abc123", "db": { "password": "s3cret" } }
+envsec -c myapp.dev load --input secrets.json   # → api.token, db.password
+
+# From another tool, without a file on disk
+vault kv get -format=json -field=data secret/myapp | envsec -c myapp.dev load --input -
+```
+
+Every key is checked before anything is written: an invalid key stops the import with nothing stored.
 
 ### Rescue every .env file in a directory tree
 
@@ -584,7 +604,7 @@ envsec -c myapp.dev share --encrypt-to alice@example.com -o secrets.enc
 envsec -c myapp.dev --json share --encrypt-to alice@example.com -o secrets.enc
 ```
 
-The recipient can decrypt with `gpg --decrypt secrets.enc`. `load` reads a file path (`--input`), not stdin, so a plain pipe does not work: on macOS and Linux import the default `.env` payload with process substitution, `envsec -c myapp.dev load --input <(gpg --decrypt secrets.enc)`; on Windows decrypt to a file, load it, then delete it. By default the encrypted payload uses `.env` format (`KEY="value"`); with `--json` it uses a structured JSON object. Requires GPG to be installed and the recipient's public key to be in your keyring.
+The recipient can decrypt with `gpg --decrypt secrets.enc`. Import the payload (either format) by piping it to `load`: `gpg --decrypt secrets.enc | envsec -c myapp.dev load --input -`. By default the encrypted payload uses `.env` format (`KEY="value"`); with `--json` it uses a structured JSON object. Requires GPG to be installed and the recipient's public key to be in your keyring.
 
 ### Audit secrets for expiry
 
@@ -625,6 +645,7 @@ Generate a cryptographically secure random secret, optionally storing it.
 - `--alphanumeric`, `-a` — Use only alphanumeric characters `[a-zA-Z0-9]` (default)
 - `--special`, `-s` — Include common special characters `[a-zA-Z0-9!@#$%^&*]`
 - `--all-chars`, `-A` — Use 93 printable ASCII characters: letters, digits and all punctuation except backslash (no space)
+- `--show` — Also print the generated value when it is stored
 
 ```bash
 # Generate and store a 32-char alphanumeric secret
@@ -647,7 +668,7 @@ envsec secret --length 32
 envsec secret --special --length 64 --prefix "pk_"
 ```
 
-When both context and key are provided, the generated value is stored and printed. If either one is missing, nothing is stored: the raw value goes to stdout with no warning — useful for piping to `pbcopy`, `xclip`, or other tools, but double-check both are set when you mean to store it.
+With a key, the value is stored in the context and not printed: read it back with `envsec get`, or pass `--show` to print it once. A key without a context is an error. Without a key nothing is stored and the raw value goes to stdout, ready for `pbcopy`, `xclip` or a pipe.
 
 ### Interactive TUI
 

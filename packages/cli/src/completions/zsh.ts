@@ -67,8 +67,8 @@ _envsec() {
                 'list:List secrets or contexts'
                 'run:Execute command with secrets'
                 'env:Export secrets as env vars'
-                'env-file:Export secrets to .env file'
-                'load:Import secrets from .env file'
+                'env-file:Export secrets to a .env or JSON file'
+                'load:Import secrets from a .env or JSON file'
                 'rescue:Find .env files and secure their secrets'
                 'cmd:Saved command management'
                 'audit:Check expired/expiring secrets'
@@ -122,12 +122,13 @@ _envsec() {
                 env-file)
                     _arguments \\
                         '(-o --output)'{-o,--output}'[Output file]:file:_files' \\
+                        '--format[Output format]:format:(dotenv json)'
                     ;;
                 load)
                     _arguments \\
-                        '(-i --input)'{-i,--input}'[Input .env file]:file:_files' \\
-                        '(-f --force)'{-f,--force}'[Overwrite existing secrets]' \\
-                        '(-b --batch)'{-b,--batch}'[Batch mode]'
+                        '(-i --input)'{-i,--input}'[Input .env or JSON file, - for stdin]:file:_files' \\
+                        '--format[Input format]:format:(auto dotenv json)' \\
+                        '(-f --force)'{-f,--force}'[Overwrite existing secrets]'
                     ;;
                 rescue)
                     _arguments \\
@@ -211,6 +212,7 @@ _envsec() {
                         '(-a --alphanumeric)'{-a,--alphanumeric}'[Alphanumeric only]' \\
                         '(-s --special)'{-s,--special}'[Include special characters]' \\
                         '(-A --all-chars)'{-A,--all-chars}'[Printable ASCII except space and backslash]' \\
+                        '--show[Also print the stored value]' \\
                         '1:key:_envsec_keys'
                     ;;
                 shell)

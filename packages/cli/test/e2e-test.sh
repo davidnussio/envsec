@@ -40,6 +40,11 @@ cleanup_secrets() {
   node "$CLI" -c "test.e2e-secret" delete --all -y >/dev/null 2>&1 || true
   node "$CLI" -c "e2e-rescue-app.dev" delete --all -y >/dev/null 2>&1 || true
   node "$CLI" -c "test.e2e-roundtrip" delete --all -y >/dev/null 2>&1 || true
+  node "$CLI" -c "test.e2e-json" delete --all -y >/dev/null 2>&1 || true
+  node "$CLI" -c "test.e2e-names" delete --all -y >/dev/null 2>&1 || true
+  node "$CLI" -c "test.e2e-names2" delete --all -y >/dev/null 2>&1 || true
+  node "$CLI" -c "test.e2e-clash" delete --all -y >/dev/null 2>&1 || true
+  node "$CLI" -c "test.e2e-json2" delete --all -y >/dev/null 2>&1 || true
   node "$CLI" -c "test.e2e-roundtrip2" delete --all -y >/dev/null 2>&1 || true
   node "$CLI" -c "e2e-rescue-app.prod" delete --all -y >/dev/null 2>&1 || true
   node "$CLI" -c "e2e-rescue-git.dev" delete --all -y >/dev/null 2>&1 || true
@@ -292,6 +297,146 @@ assert_contains "load no-force: skip" "skipped" "$out"
 out=$(run_ok -c "$CTX2" load -i "$LOAD_ENV" -f)
 assert_contains "load --force: overwritten" "overwritten" "$out"
 
+# JSON: keys as written, nested objects flattened with dots
+CTX_JSON="test.e2e-json"
+LOAD_JSON="$TMPDIR_TEST/load-test.json"
+cat > "$LOAD_JSON" << 'JSONEOF'
+{
+  "api.token": "tok_json_1",
+  "PLAIN_NAME": "kept as written",
+  "db": { "password": "p@ss \"quoted\"\nline2", "port": 5432 }
+}
+JSONEOF
+
+out=$(run_ok -c "$CTX_JSON" load -i "$LOAD_JSON")
+assert_contains "load json: summary" "4" "$out"
+assert_contains "load json: added" "added" "$out"
+
+out=$(run_ok -c "$CTX_JSON" get -q api.token)
+assert_eq "load json: flat key" "tok_json_1" "$out"
+
+out=$(run_ok -c "$CTX_JSON" get -q PLAIN_NAME)
+assert_eq "load json: key used as written" "kept as written" "$out"
+
+out=$(run_ok -c "$CTX_JSON" get -q db.password)
+assert_eq "load json: nested key, escapes and newline" $'p@ss "quoted"\nline2' "$out"
+
+out=$(run_ok -c "$CTX_JSON" get -q db.port)
+assert_eq "load json: number stored as text" "5432" "$out"
+
+out=$(run_ok -c "$CTX_JSON" load -i "$LOAD_JSON")
+assert_contains "load json no-force: skip" "4" "$out"
+assert_contains "load json no-force: skipped" "skipped" "$out"
+
+# stdin, with the format detected from the content
+out=$(printf '{"from.stdin":"piped"}' | run_ok -c "$CTX_JSON" load -i -)
+assert_contains "load json stdin: added" "added" "$out"
+out=$(run_ok -c "$CTX_JSON" get -q from.stdin)
+assert_eq "load json stdin: value" "piped" "$out"
+
+out=$(printf 'DOTENV_STDIN=also-piped\n' | run_ok -c "$CTX_JSON" load -i -)
+out=$(run_ok -c "$CTX_JSON" get -q dotenv.stdin)
+assert_eq "load dotenv stdin: value" "also-piped" "$out"
+
+# share --json payload shape
+out=$(printf '{"context":"x","secrets":[{"key":"shared.key","value":"shared"}]}' | run_ok -c "$CTX_JSON" load -i - --format json)
+out=$(run_ok -c "$CTX_JSON" get -q shared.key)
+assert_eq "load json: share --json payload" "shared" "$out"
+
+# An invalid key stops the import before anything is written
+ec=0
+out=$(printf '{"good.key":"1","bad key!":"2"}' | run_all -c "test.e2e-json2" load -i -) || ec=$?
+assert_exit "load json: invalid key fails" "1" "$ec"
+assert_contains "load json: invalid key is named" 'Cannot import "bad key!"' "$out"
+out=$(run_ok -c "test.e2e-json2" list)
+assert_contains "load json: nothing written on invalid key" "No secrets" "$out"
+
+# Malformed JSON never echoes the content
+ec=0
+out=$(printf '{"api.token":"hunter2-secret"' | run_all -c "test.e2e-json2" load -i -) || ec=$?
+assert_exit "load json: malformed fails" "1" "$ec"
+assert_contains "load json: malformed message" "not valid JSON" "$out"
+assert_not_contains "load json: malformed does not leak" "hunter2" "$out"
+
+ec=0
+out=$(printf '{"list":[1,2]}' | run_all -c "test.e2e-json2" load -i -) || ec=$?
+assert_exit "load json: array value fails" "1" "$ec"
+assert_contains "load json: array value is named" '"list" (array)' "$out"
+
+# --format dotenv forces the dotenv parser even for content starting with {
+ec=0
+printf '{"a":"b"}' | run_all -c "test.e2e-json2" load -i - --format dotenv >/dev/null || ec=$?
+assert_exit "load --format dotenv: no JSON parsing" "0" "$ec"
+out=$(run_ok -c "test.e2e-json2" list)
+assert_contains "load --format dotenv: nothing imported" "No secrets" "$out"
+
+run_ok -c "$CTX_JSON" delete --all -y >/dev/null || true
+
+# ─── 5b. ENV NAMES ───────────────────────────────────────────────────────────
+echo ""
+echo "── 5b. ENV NAMES ──"
+
+# Keys with hyphens or a leading digit export under names a shell accepts
+CTX_NAMES="test.e2e-names"
+run_ok -c "$CTX_NAMES" add api-key -v "hyphen" >/dev/null
+run_ok -c "$CTX_NAMES" add 1pw.token -v "digit" >/dev/null
+out=$(run_ok -c "$CTX_NAMES" env)
+assert_contains "env names: hyphen becomes underscore" "export API_KEY='hyphen'" "$out"
+assert_contains "env names: leading digit gets an underscore" "export _1PW_TOKEN='digit'" "$out"
+out=$(run_ok -c "$CTX_NAMES" env | sh -c 'eval "$(cat)" 2>&1; printf "%s/%s" "$API_KEY" "$_1PW_TOKEN"')
+assert_eq "env names: sh evaluates the exports" "hyphen/digit" "$out"
+out=$(run_ok -c "$CTX_NAMES" env --unset)
+assert_contains "env names: unset uses the same name" "unset _1PW_TOKEN" "$out"
+out=$(run_ok -c "$CTX_NAMES" run --inject 'printf "%s/%s" "$API_KEY" "$_1PW_TOKEN"')
+assert_contains "env names: run --inject uses the same names" "hyphen/digit" "$out"
+NAMES_ENV="$TMPDIR_TEST/names.env"
+run_ok -c "$CTX_NAMES" env-file -o "$NAMES_ENV" >/dev/null
+assert_contains "env names: env-file uses the same names" 'API_KEY="hyphen"' "$(cat "$NAMES_ENV")"
+
+# env-file --format json keeps the keys, so load reads them back exactly
+NAMES_JSON="$TMPDIR_TEST/names.json"
+run_ok -c "$CTX_NAMES" add multi.line -v $'line1\nline2 "quoted"' >/dev/null
+out=$(run_ok -c "$CTX_NAMES" env-file --format json -o "$NAMES_JSON")
+assert_contains "env-file json: written" "Written" "$out"
+assert_contains "env-file json: keys as stored" '"api-key": "hyphen"' "$(cat "$NAMES_JSON")"
+assert_eq "env-file json: private file" "600" "$(stat -f %Lp "$NAMES_JSON" 2>/dev/null || stat -c %a "$NAMES_JSON")"
+run_ok -c "test.e2e-names2" load -i "$NAMES_JSON" >/dev/null
+out=$(run_ok -c "test.e2e-names2" --json list | tr ',' '\n' | grep -c '"key"')
+assert_eq "env-file json → load: every key back" "3" "$out"
+out=$(run_ok -c "test.e2e-names2" get -q api-key)
+assert_eq "env-file json → load: hyphenated key" "hyphen" "$out"
+out=$(run_ok -c "test.e2e-names2" get -q 1pw.token)
+assert_eq "env-file json → load: leading-digit key" "digit" "$out"
+out=$(run_ok -c "test.e2e-names2" get -q multi.line)
+assert_eq "env-file json → load: multi-line value" $'line1\nline2 "quoted"' "$out"
+(cd "$TMPDIR_TEST" && run_ok -c "$CTX_NAMES" env-file --format json >/dev/null)
+assert_eq "env-file json: default output is secrets.json" "yes" "$([[ -f "$TMPDIR_TEST/secrets.json" ]] && echo yes || echo no)"
+
+# Two keys under one variable name: fail instead of exporting the wrong value
+CTX_CLASH="test.e2e-clash"
+run_ok -c "$CTX_CLASH" add api-key -v "one" >/dev/null
+run_ok -c "$CTX_CLASH" add api.key -v "two" >/dev/null
+ec=0
+out=$(run_all -c "$CTX_CLASH" env) || ec=$?
+assert_exit "env clash: env fails" "1" "$ec"
+assert_contains "env clash: names the variable" "API_KEY" "$out"
+assert_contains "env clash: names both keys" '"api-key", "api.key"' "$out"
+assert_not_contains "env clash: exports nothing" "export " "$out"
+ec=0
+run_all -c "$CTX_CLASH" env-file -o "$TMPDIR_TEST/clash.env" >/dev/null || ec=$?
+assert_exit "env clash: env-file fails" "1" "$ec"
+assert_eq "env clash: env-file writes nothing" "no" "$([[ -f "$TMPDIR_TEST/clash.env" ]] && echo yes || echo no)"
+ec=0
+run_all -c "$CTX_CLASH" run --inject 'echo ran' >/dev/null || ec=$?
+assert_exit "env clash: run --inject fails" "1" "$ec"
+ec=0
+run_all -c "$CTX_CLASH" env-file --format json -o "$TMPDIR_TEST/clash.json" >/dev/null || ec=$?
+assert_exit "env clash: env-file --format json still works" "0" "$ec"
+
+run_ok -c "$CTX_NAMES" delete --all -y >/dev/null || true
+run_ok -c "test.e2e-names2" delete --all -y >/dev/null || true
+run_ok -c "$CTX_CLASH" delete --all -y >/dev/null || true
+
 # ─── 6. DELETE ────────────────────────────────────────────────────────────────
 echo ""
 echo "── 6. DELETE ──"
@@ -388,6 +533,8 @@ echo ""
 echo "── 8. CMD ──"
 
 out=$(run_ok -c "$CTX" run -s -n test-echo "echo {db.password}")
+# run --save refreshes the completion cache, so `cmd run <Tab>` sees it
+assert_contains "run --save: completion cache lists the command" '"test-echo"' "$(cat "$TMPDIR_TEST/completions.cache" 2>/dev/null)"
 assert_contains "cmd save: executed" "newpassword" "$out"
 
 out=$(run_ok cmd list)
@@ -481,6 +628,23 @@ assert_exit "error: path traversal context" "1" "$ec"
 ec=0
 run_all -c "$CTX" load -i /nonexistent/file.env >/dev/null || ec=$?
 assert_exit "error: load missing file" "1" "$ec"
+
+# Deleting a key that does not exist is an error, not a silent success
+ec=0
+out=$(run_all -c "$CTX" delete -y no.such.key) || ec=$?
+assert_exit "error: delete missing key" "1" "$ec"
+assert_not_contains "error: delete missing key reports no removal" "removed" "$out"
+
+# copy/move refuse a target context that -c could never address again
+ec=0
+out=$(run_all -c "$CTX" copy api.token --to "bad name!!") || ec=$?
+assert_exit "error: copy to invalid context" "1" "$ec"
+assert_contains "error: copy to invalid context message" "is invalid" "$out"
+ec=0
+run_all -c "$CTX" move api.token --to "../etc" >/dev/null || ec=$?
+assert_exit "error: move to invalid context" "1" "$ec"
+out=$(run_ok -c "$CTX" get -q api.token)
+assert_eq "error: move to invalid context keeps the secret" "tok_abc_999" "$out"
 
 # ─── 11. JSON OUTPUT ─────────────────────────────────────────────────────────
 echo ""
@@ -1196,9 +1360,19 @@ assert_eq "secret standalone all: length 16" "16" "${#val}"
 val=$(run_ok -c "$CTX_SEC" secret --length 10)
 assert_eq "secret no-key: length 10" "10" "${#val}"
 
-# Standalone: key but no context — still standalone (context missing)
-val=$(run_ok secret my.key --length 10)
-assert_eq "secret no-ctx: length 10" "10" "${#val}"
+# A key without a context is an error: the value would be printed and never stored
+ec=0
+out=$(env -u ENVSEC_CONTEXT node "$CLI" secret my.key --length 10 2>&1) || ec=$?
+assert_exit "secret no-ctx: fails" "1" "$ec"
+assert_contains "secret no-ctx: asks for a context" "Missing required option --context" "$out"
+
+# Store mode keeps the value off the terminal unless --show is passed
+out=$(run_ok -c "$CTX_SEC" secret gen.hidden --length 24)
+val=$(run_ok -c "$CTX_SEC" get -q gen.hidden)
+assert_not_contains "secret: stored value is not printed" "$val" "$out"
+out=$(run_ok -c "$CTX_SEC" secret gen.shown --length 24 --show)
+val=$(run_ok -c "$CTX_SEC" get -q gen.shown)
+assert_contains "secret --show: stored value is printed" "$val" "$out"
 
 # Clean up
 run_ok -c "$CTX_SEC" delete --all -y >/dev/null || true

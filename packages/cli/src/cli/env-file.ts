@@ -6,69 +6,72 @@ import {
   FileAccessError,
   icons,
   SecretStore,
+  toEnvName,
   writePrivateFile,
 } from "@envsec/core";
-import { Console, Effect } from "effect";
+import { Console, Effect, Option } from "effect";
 import { Command, Flag as Options } from "effect/cli";
 
+import { formatDotenvLine } from "../dotenv.js";
+import { readContextSecrets, requireUniqueEnvNames } from "./inject-secrets.js";
 import { requireContext } from "./root.js";
+
+type OutputFormat = "dotenv" | "json";
+
+const DEFAULT_OUTPUT: Record<OutputFormat, string> = {
+  dotenv: ".env",
+  json: "secrets.json",
+};
 
 const outputOption = Options.String("output").pipe(
   Options.withAlias("o"),
-  Options.withDescription("Output file path (default: .env)"),
-  Options.withDefault(".env")
+  Options.withDescription(
+    "Output file path (default: .env, or secrets.json with --format json)"
+  ),
+  Options.optional
 );
+
+const formatOption = Options.Literals("format", ["dotenv", "json"]).pipe(
+  Options.withDescription(
+    "Output format (default: dotenv). json keeps the keys as they are, so `load` reads it back exactly"
+  ),
+  Options.withDefault("dotenv" as OutputFormat)
+);
+
+/** `{ "key": "value" }` with the keys as stored: what `envsec load` reads. */
+const formatJson = (
+  entries: readonly { readonly key: string; readonly value: string }[]
+): string =>
+  `${JSON.stringify(Object.fromEntries(entries.map((e) => [e.key, e.value])), null, 2)}\n`;
 
 export const envFileCommand = Command.make(
   "env-file",
-  { output: outputOption },
-  ({ output }) =>
+  { output: outputOption, format: formatOption },
+  ({ output: outputFlag, format }) =>
     Effect.gen(function* envFileHandler() {
       const ctx = yield* requireContext;
+      const output = Option.getOrElse(outputFlag, () => DEFAULT_OUTPUT[format]);
 
-      const secrets = yield* SecretStore.list(ctx);
+      const { entries, skipped } = yield* readContextSecrets(ctx);
 
-      if (secrets.length === 0) {
+      if (entries.length === 0 && skipped.length === 0) {
         yield* Console.log(
           `${icons.empty} No secrets found for context ${bold(`"${ctx}"`)}`
         );
         return;
       }
 
-      const results = yield* Effect.forEach(
-        secrets,
-        (item) =>
-          SecretStore.get(ctx, item.key).pipe(
-            Effect.map((value) => ({
-              found: true as const,
-              key: item.key,
-              value: String(value),
-            })),
-            Effect.catchTag("SecretNotFoundError", () =>
-              Effect.succeed({
-                found: false as const,
-                key: item.key,
-                value: "",
-              })
-            )
-          ),
-        { concurrency: 10 }
-      );
-
-      const lines: string[] = [];
-      const skipped: string[] = [];
-      for (const result of results) {
-        if (!result.found) {
-          skipped.push(result.key);
-          continue;
-        }
-        const envKey = result.key.toUpperCase().replaceAll(".", "_");
-        const escaped = result.value
-          .replaceAll("\\", "\\\\")
-          .replaceAll('"', '\\"')
-          .replaceAll("\n", "\\n");
-        lines.push(`${envKey}="${escaped}"`);
+      // Dotenv names are derived from the keys and must not collide.
+      if (format === "dotenv") {
+        yield* requireUniqueEnvNames(ctx, [
+          ...entries.map((entry) => entry.key),
+          ...skipped,
+        ]);
       }
+      const content =
+        format === "json"
+          ? formatJson(entries)
+          : `${entries.map((e) => formatDotenvLine(toEnvName(e.key), e.value)).join("\n")}\n`;
 
       if (skipped.length > 0) {
         yield* Console.log(
@@ -83,16 +86,18 @@ export const envFileCommand = Command.make(
             message: `Failed to write env file: ${error}`,
             path: output,
           }),
-        try: () => writePrivateFile(output, `${lines.join("\n")}\n`),
+        try: () => writePrivateFile(output, content),
       });
 
       const absolutePath = path.resolve(output);
       yield* SecretStore.trackEnvFileExport(ctx, absolutePath);
 
       yield* Console.log(
-        `${icons.file} Written ${badge(lines.length, "secret")} to ${bold(output)}`
+        `${icons.file} Written ${badge(entries.length, "secret")} to ${bold(output)}`
       );
     })
 ).pipe(
-  Command.withDescription("Write the secrets of a context to a .env file")
+  Command.withDescription(
+    "Write the secrets of a context to a .env or JSON file"
+  )
 );

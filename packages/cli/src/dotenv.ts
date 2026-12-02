@@ -116,3 +116,12 @@ export const parseDotenv = (content: string): DotenvEntry[] => {
 /** `API_TOKEN` → `api.token`: how env var names map to envsec keys. */
 export const toSecretKey = (name: string): string =>
   name.toLowerCase().replaceAll("_", ".");
+
+/** A `NAME="value"` line that `parseDotenv` reads back unchanged. */
+export const formatDotenvLine = (name: string, value: string): string => {
+  const escaped = value
+    .replaceAll("\\", "\\\\")
+    .replaceAll('"', '\\"')
+    .replaceAll("\n", "\\n");
+  return `${name}="${escaped}"`;
+};
