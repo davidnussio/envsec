@@ -45,14 +45,14 @@
     "clean": "rm -rf dist release"
   },
   "dependencies": {
-    "@effect/platform-node-shared": "4.0.0",
+    "@effect/platform-node-shared": "4.1.7",
     "@envsec/core": "workspace:*",
     "@envsec/tui": "workspace:*",
-    "effect": "4.0.0"
+    "effect": "4.1.7"
   },
   "devDependencies": {
-    "@types/node": "^25.5.0",
-    "typescript": "^5.9.3"
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
   },
   "engines": {
     "node": ">=22.13"
