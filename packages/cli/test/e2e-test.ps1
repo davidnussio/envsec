@@ -1001,9 +1001,9 @@ Assert-Eq "secret standalone all: length 16" "16" "$($val.Length)"
 $val = (Run-Ok @("-c", $CTX_SEC, "secret", "--length", "10")).Trim()
 Assert-Eq "secret no-key: length 10" "10" "$($val.Length)"
 
-# Standalone: key but no context — still standalone (context missing)
-$val = (Run-Ok @("secret", "my.key", "--length", "10")).Trim()
-Assert-Eq "secret no-ctx: length 10" "10" "$($val.Length)"
+# A key without a context is an error: the value would be printed and never stored
+& node $CLI secret my.key --length 10 2>$null | Out-Null
+Assert-NonZeroExit "secret no-ctx: fails" $LASTEXITCODE
 
 # Clean up
 Run-Ok @("-c", $CTX_SEC, "delete", "--all", "-y") | Out-Null

@@ -399,7 +399,7 @@ run_ok -c "$CTX_NAMES" add multi.line -v $'line1\nline2 "quoted"' >/dev/null
 out=$(run_ok -c "$CTX_NAMES" env-file --format json -o "$NAMES_JSON")
 assert_contains "env-file json: written" "Written" "$out"
 assert_contains "env-file json: keys as stored" '"api-key": "hyphen"' "$(cat "$NAMES_JSON")"
-assert_eq "env-file json: private file" "600" "$(stat -f %Lp "$NAMES_JSON" 2>/dev/null || stat -c %a "$NAMES_JSON")"
+assert_eq "env-file json: private file" "600" "$(stat -c %a "$NAMES_JSON" 2>/dev/null || stat -f %Lp "$NAMES_JSON")"
 run_ok -c "test.e2e-names2" load -i "$NAMES_JSON" >/dev/null
 out=$(run_ok -c "test.e2e-names2" --json list | tr ',' '\n' | grep -c '"key"')
 assert_eq "env-file json → load: every key back" "3" "$out"
