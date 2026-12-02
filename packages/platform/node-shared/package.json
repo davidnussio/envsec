@@ -1,7 +1,7 @@
 {
   "name": "@effect/platform-node-shared",
   "type": "module",
-  "version": "4.0.0",
+  "version": "4.1.7",
   "license": "MIT",
   "description": "Unified interfaces for common platform-specific services",
   "homepage": "https://effect.website",
@@ -24,7 +24,7 @@
     "functional-programming"
   ],
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=22.19.0"
   },
   "sideEffects": [],
   "exports": {
@@ -58,8 +58,9 @@
     }
   },
   "scripts": {
+    "benchmark:datagram": "node benchmark/DatagramSocket.ts",
     "benchmark:socket": "node benchmark/Socket.ts",
-    "codegen": "effect-utils codegen",
+    "codegen": "effect-utils codegen && node scripts/generateProxyProcessSource.ts",
     "build": "tsc -b tsconfig.json && pnpm babel",
     "babel": "babel dist --plugins annotate-pure-calls --out-dir dist --source-maps",
     "check": "tsc -b tsconfig.json"
@@ -68,13 +69,14 @@
     "effect": "workspace:^"
   },
   "devDependencies": {
-    "@types/node": "^26.6.3",
+    "@types/node": "^26.6.6",
     "effect": "workspace:^",
-    "tar": "^7.5.22",
-    "tinybench": "^6.2.0"
+    "tar": "^7.5.23",
+    "testcontainers": "^12.2.2",
+    "tinybench": "^6.2.4"
   },
   "dependencies": {
-    "@types/ws": "^8.18.1",
-    "ws": "^8.22.0"
+    "@types/ws": "^8.18.2",
+    "ws": "^8.23.0"
   }
 }

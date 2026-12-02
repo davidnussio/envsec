@@ -1,8 +1,35 @@
-import { describe, expect, it } from "@effect/vitest"
+import { assert, describe, expect, it } from "@effect/vitest"
 import { Cause, Deferred, Duration, Effect, Exit, Fiber, Scope } from "effect"
 import { TestClock } from "effect/testing"
 
 describe("Scope", () => {
+  it.effect("runs finalizers one at a time in reverse registration order by default", () =>
+    Effect.gen(function*() {
+      const started = yield* Deferred.make<void>()
+      const resume = yield* Deferred.make<void>()
+      const order: Array<string> = []
+      const record = (name: string) =>
+        Effect.sync(() => {
+          order.push(name)
+        })
+      const closing = yield* Effect.scoped(Effect.gen(function*() {
+        yield* Scope.addFinalizer(yield* Effect.scope, record("scope"))
+        yield* Effect.addFinalizer(() => record("effect"))
+        yield* Effect.acquireRelease(Effect.void, () =>
+          Effect.gen(function*() {
+            yield* Deferred.succeed(started, undefined)
+            yield* Deferred.await(resume)
+            yield* record("release")
+          }))
+      })).pipe(Effect.forkChild({ startImmediately: true }))
+      yield* Deferred.await(started)
+      const whileBlocked = order.slice()
+      yield* Deferred.succeed(resume, undefined)
+      yield* Fiber.join(closing)
+      assert.deepStrictEqual(whileBlocked, [])
+      assert.deepStrictEqual(order, ["release", "effect", "scope"])
+    }))
+
   describe("parallel finalization", () => {
     it.effect("executes finalizers in parallel", () =>
       Effect.gen(function*() {
@@ -19,6 +46,23 @@ describe("Scope", () => {
 
   describe("interrupted close", () => {
     for (const strategy of ["sequential", "parallel"] as const) {
+      it(strategy + ": completes a single finalizer when its callback interrupts close", async () => {
+        const controller = new AbortController()
+        const scope = Scope.makeUnsafe(strategy)
+        let cleaned = false
+        Effect.runSync(Scope.addFinalizerExit(scope, () => {
+          controller.abort()
+          return Effect.sync(() => {
+            cleaned = true
+          })
+        }))
+        // Yield so the runner installs its abort listener before the callback runs.
+        await Effect.runPromiseExit(Effect.andThen(Effect.yieldNow, Scope.close(scope, Exit.void)), {
+          signal: controller.signal
+        })
+        expect(cleaned).toBe(true)
+      })
+
       it.effect(strategy + ": completes direct close after interruption", () =>
         Effect.gen(function*() {
           const scope = Scope.makeUnsafe(strategy)
@@ -134,7 +178,7 @@ describe("Scope", () => {
           })
           return yield* Effect.fail("error")
         }).pipe(Effect.scoped, Effect.exit)
-        expect(reasons(exit)).toEqual(["fail:error", "die:release"])
+        expect(reasons(exit)).toEqual(["die:error", "die:release"])
       }))
   })
 

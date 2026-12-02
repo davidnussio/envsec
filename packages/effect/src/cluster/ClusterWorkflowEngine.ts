@@ -7,6 +7,7 @@
  * @stability unstable
  * @since 4.0.0
  */
+import * as Cause from "../Cause.ts"
 import * as Context from "../Context.ts"
 import * as DateTime from "../DateTime.ts"
 import * as Deferred from "../Deferred.ts"
@@ -25,11 +26,13 @@ import * as Rpc from "../rpc/Rpc.ts"
 import { ClientAbort } from "../rpc/RpcSchema.ts"
 import * as Schedule from "../Schedule.ts"
 import * as Schema from "../Schema.ts"
-import type * as Scope from "../Scope.ts"
+import * as Scope from "../Scope.ts"
 import * as Semaphore from "../Semaphore.ts"
 import * as Activity from "../workflow/Activity.ts"
 import * as DurableClock from "../workflow/DurableClock.ts"
 import * as DurableDeferred from "../workflow/DurableDeferred.ts"
+import { RetryingExecution } from "../workflow/internal/retry.ts"
+import { markScopeAbandoned, reuseOrForkScope } from "../workflow/internal/scope.ts"
 import * as Workflow from "../workflow/Workflow.ts"
 import * as WorkflowEngine from "../workflow/WorkflowEngine.ts"
 import * as ClusterSchema from "./ClusterSchema.ts"
@@ -40,7 +43,7 @@ import * as EntityId from "./EntityId.ts"
 import * as EntityType from "./EntityType.ts"
 import * as Envelope from "./Envelope.ts"
 import * as ClusterAbandon from "./internal/clusterAbandon.ts"
-import { CurrentActivationScope } from "./internal/entityActivation.ts"
+import { CurrentActivationScope, CurrentRetirementLatch } from "./internal/entityActivation.ts"
 import * as Message from "./Message.ts"
 import { MessageStorage } from "./MessageStorage.ts"
 import type { WithExitEncoded } from "./Reply.ts"
@@ -94,6 +97,7 @@ export const make = Effect.gen(function*() {
         Schema.declare<Workflow.Result<any, any>>
       >
       | typeof ResumeRpc
+      | typeof ParentRpc
     >
   >()
   const partialEntities = new Map<
@@ -106,7 +110,6 @@ export const make = Effect.gen(function*() {
         Schema.Struct<{ name: typeof Schema.String; attempt: typeof Schema.Int }>,
         Schema.declare<Workflow.Result<any, any>>
       >
-      | typeof ResumeRpc
     >
   >()
   const ensureEntity = (workflow: Workflow.Any) => {
@@ -127,21 +130,26 @@ export const make = Effect.gen(function*() {
     return entity!
   }
 
-  const activities = new Map<string, {
-    readonly activity: Activity.Any
-    readonly context: Context.Context<any>
-  }>()
-  const interruptedActivities = new Set<string>()
-  const activityLatches = new Map<string, Latch.Latch>()
+  // Scoped to the waiting caller; `result` holds the handler's last outcome.
+  const activities = new Map<string, ActivityRegistration>()
   const deferredState = WorkflowEngine.makeDeferredState()
   // Rebuilds share an activation; overlapping activations have separate results.
   // Weak keys do not retain scopes, but contexts captured by clients, activities,
   // or finalizers can keep a closed scope (and its results) reachable until later.
-  const pendingByActivation = new WeakMap<Scope.Scope, {
-    readonly workflowName: string
-    readonly executionId: string
-    readonly results: Map<string, Exit.Exit<unknown, unknown>>
-  }>()
+  const pendingByActivation = new WeakMap<Scope.Scope, ActivationState>()
+  // Closes the scopes retained by suspended runs. The latest run already closed
+  // its own scope with its real exit, so earlier finalizers observe success and
+  // skip superseded compensations. Abandonment releases owner-local resources
+  // without running durable finalizers, so the run can replay elsewhere.
+  const closeRuns = (state: ActivationState, abandoned: boolean) =>
+    Effect.suspend(() => {
+      const scope = state.scope
+      if (abandoned) {
+        markScopeAbandoned(scope)
+      }
+      state.scope = Scope.makeUnsafe()
+      return Scope.close(scope, Exit.void)
+    })
   const clients = yield* RcMap.make({
     lookup: Effect.fnUntraced(function*(workflowName: string) {
       const entity = entities.get(workflowName)
@@ -160,21 +168,21 @@ export const make = Effect.gen(function*() {
     }),
     idleTimeToLive: "5 minutes"
   })
-  const entityAddressFor = (options: {
-    readonly workflow: Workflow.Any
-    readonly entityType: string
-    readonly executionId: string
-  }) => {
-    const shardGroup = Context.get(options.workflow.annotations, ClusterSchema.ShardGroup)(
-      options.executionId as EntityId.EntityId
-    )
-    const entityId = EntityId.make(options.executionId)
+  const shardGroupFor = (workflow: Workflow.Any, executionId: string) =>
+    Context.get(workflow.annotations, ClusterSchema.ShardGroup)(executionId as EntityId.EntityId)
+  const entityAddress = (entityType: string, executionId: string, shardGroup: string) => {
+    const entityId = EntityId.make(executionId)
     return EntityAddress.make({
-      entityType: EntityType.make(options.entityType),
+      entityType: EntityType.make(entityType),
       entityId,
       shardId: sharding.getShardId(entityId, shardGroup)
     })
   }
+  const entityAddressFor = (options: {
+    readonly workflow: Workflow.Any
+    readonly entityType: string
+    readonly executionId: string
+  }) => entityAddress(options.entityType, options.executionId, shardGroupFor(options.workflow, options.executionId))
 
   const sendDiscard = Effect.fnUntraced(function*(options: {
     readonly rpc: Rpc.AnyWithProps
@@ -243,6 +251,9 @@ export const make = Effect.gen(function*() {
     return yield* replyForRequestId(requestId.value)
   })
 
+  const runReply = (workflow: Workflow.Any, executionId: string) =>
+    requestReply({ workflow, entityType: `Workflow/${workflow._tag}`, executionId, tag: "run", id: "" })
+
   const resetActivityAttempt = Effect.fnUntraced(
     function*(options: {
       readonly workflow: Workflow.Any
@@ -258,7 +269,11 @@ export const make = Effect.gen(function*() {
         id: activityPrimaryKey(options.activity.name, options.attempt)
       })
       if (Option.isNone(requestId)) return
-      yield* sharding.reset(requestId.value)
+      // Reset only the Suspended reply this runner saw. If another runner has
+      // stored a newer reply, storage skips the reset and the caller reads it.
+      const reply = yield* replyForRequestId(requestId.value)
+      if (Option.isNone(reply) || !isSuspendedReply(reply.value)) return
+      yield* sharding.reset(requestId.value, { expectedReplyId: Snowflake.Snowflake(reply.value.id) })
     },
     Effect.retry({
       times: 3,
@@ -271,34 +286,17 @@ export const make = Effect.gen(function*() {
     readonly workflow: Workflow.Any
     readonly executionId: string
   }) {
-    const shardGroup = Context.get(options.workflow.annotations, ClusterSchema.ShardGroup)(
-      options.executionId as EntityId.EntityId
-    )
-    const entityId = EntityId.make(options.executionId)
-    const shardId = sharding.getShardId(entityId, shardGroup)
-    const clockAddress = EntityAddress.make({
-      entityType: ClockEntity.type,
-      entityId,
-      shardId
-    })
-    yield* storage.clearAddress(clockAddress)
+    yield* storage.clearAddress(entityAddressFor({ ...options, entityType: ClockEntity.type }))
   })
 
-  const resume = Effect.fnUntraced(function*(workflow: Workflow.Any, executionId: string) {
-    const maybeReply = yield* requestReply({
-      workflow,
-      entityType: `Workflow/${workflow._tag}`,
-      executionId,
-      tag: "run",
-      id: ""
-    })
+  const resume = Effect.fnUntraced(function*(workflow: Workflow.Any, executionId: string, mode: WakeMode) {
+    const maybeReply = yield* runReply(workflow, executionId)
 
-    const maybeSuspended = Option.filter(
-      maybeReply,
-      (reply) => reply.exit._tag === "Success" && reply.exit.value._tag === "Suspended"
-    )
+    const maybeSuspended = Option.filter(maybeReply, isSuspendedReply)
 
     if (Option.isNone(maybeSuspended)) return
+    // Replies without `failed` retain automatic wakes for compatibility.
+    if (mode === "automatic" && isFailedReply(maybeSuspended.value)) return
     if (
       !(yield* sharding.reset(
         Snowflake.Snowflake(maybeSuspended.value.requestId),
@@ -310,30 +308,48 @@ export const make = Effect.gen(function*() {
     yield* sharding.pollStorage
   })
 
-  const sendResumeParent = Effect.fnUntraced(function*(options: {
-    readonly workflowName: string
-    readonly executionId: string
-  }, childExecutionId: string) {
-    const requestId = yield* requestIdFor({
-      workflow: workflows.get(options.workflowName)!,
-      entityType: `Workflow/${options.workflowName}`,
-      executionId: options.executionId,
+  // Activations load a persisted interrupt when they start, so the per-call
+  // check reads only memory.
+  const interruptPending = (instance: WorkflowEngine.WorkflowInstance["Service"]) =>
+    Effect.map(Effect.serviceOption(CurrentActivationScope), (activation) => {
+      const pending = Option.isSome(activation) ? pendingByActivation.get(activation.value) : undefined
+      return pending?.workflowName === instance.workflow._tag && pending.executionId === instance.executionId &&
+        pending.results.has(InterruptSignal.name)
+    })
+
+  const sendResumeParent = Effect.fnUntraced(function*(parent: ParentRef, childExecutionId: string) {
+    // Parents saved before `shardGroup` existed, or in the default group, omit it.
+    const workflow = workflows.get(parent.workflowName)
+    const address = entityAddress(
+      `Workflow/${parent.workflowName}`,
+      parent.executionId,
+      parent.shardGroup ?? (workflow ? shardGroupFor(workflow, parent.executionId) : "default")
+    )
+    const requestId = yield* storage.requestIdForPrimaryKey({
+      address,
       tag: "resume",
       id: childExecutionId
     })
     if (Option.isNone(requestId)) {
-      const client = (yield* RcMap.get(clientsPartial, options.workflowName))(options.executionId)
-      return yield* client.resume({ childExecutionId }, { discard: true })
+      return yield* sendDiscard({
+        rpc: ResumeRpc,
+        address,
+        payload: { childExecutionId }
+      })
     }
     const reply = yield* replyForRequestId(requestId.value)
     if (Option.isNone(reply)) return
-    yield* sharding.reset(requestId.value)
-  }, Effect.scoped)
+    yield* sharding.reset(requestId.value, { expectedReplyId: Snowflake.Snowflake(reply.value.id) })
+  })
 
-  // A child or deferred may complete while a run is still unwinding. Subscribe
-  // to the run's reply before reading storage so the wake cannot fall between
-  // the run's last read and its suspended reply.
-  const waitForRunReply = Effect.fnUntraced(function*(workflow: Workflow.Any, request: Entity.Request<any>) {
+  // Subscribe to the run's next reply before reading storage, so a reply
+  // cannot fall between the read and the subscription. Returns `true` when the
+  // stored reply already settles the wait, `false` when a new reply arrived.
+  const awaitRunReply = Effect.fnUntraced(function*(
+    workflow: Workflow.Any,
+    request: Envelope.Request<any>,
+    isSettled: (reply: WithExitEncoded<Workflow.ResultEncoded<any, any>>) => boolean
+  ) {
     const waiter = yield* storage.registerReplyHandler(
       new Message.OutgoingRequest<any>({
         envelope: request,
@@ -345,12 +361,44 @@ export const make = Effect.gen(function*() {
       })
     ).pipe(Effect.forkScoped({ startImmediately: true }))
     const reply = yield* replyForRequestId(request.requestId)
-    if (Option.isSome(reply)) return
-    yield* Fiber.join(waiter).pipe(
+    if (Option.isSome(reply) && isSettled(reply.value)) return true
+    yield* Fiber.join(waiter)
+    return false
+  }, Effect.scoped)
+
+  // A child or deferred may complete while a run is still unwinding. Wait for
+  // the run's reply so the wake cannot fall between the run's last read and
+  // its suspended reply.
+  const waitForRunReply = (workflow: Workflow.Any, request: Entity.Request<any>) =>
+    awaitRunReply(workflow, request, () => true).pipe(
+      Effect.asVoid,
       Effect.catchTag("EntityNotAssignedToRunner", () => ClusterAbandon.interrupt),
       Effect.catchCause((cause) => ClusterAbandon.isCause(cause) ? ClusterAbandon.interrupt : Effect.failCause(cause))
     )
-  }, Effect.scoped)
+
+  // Wake an external caller once its run publishes a reply other than
+  // `Suspended`. Replies are only observed on the runner that saves them, so
+  // callers on other runners, and any failure here, leave delivery to the
+  // caller's retry schedule.
+  const awaitComplete = Effect.fnUntraced(function*(workflow: Workflow.Any, executionId: string) {
+    const address = entityAddressFor({ workflow, entityType: `Workflow/${workflow._tag}`, executionId })
+    if (!sharding.hasShardId(address.shardId)) return yield* Effect.never
+    const requestId = yield* storage.requestIdForPrimaryKey({ address, tag: "run", id: "" })
+    if (Option.isNone(requestId)) return yield* Effect.never
+    const request = Envelope.makeRequest<any>({
+      requestId: requestId.value,
+      address,
+      tag: "run",
+      payload: {},
+      headers: Headers.empty
+    })
+    // A replay that suspends again re-arms the wait, so it does not spend a
+    // step of the caller's retry schedule.
+    let settled = false
+    while (!settled) {
+      settled = yield* awaitRunReply(workflow, request, (reply) => !isSuspendedReply(reply))
+    }
+  }, Effect.catchCause(() => Effect.never))
 
   const interrupt = Effect.fnUntraced(
     function*(workflow: Workflow.Any, executionId: string) {
@@ -367,11 +415,7 @@ export const make = Effect.gen(function*() {
       }
       const reply = yield* replyForRequestId(requestId.value)
 
-      const nonSuspendedReply = Option.filter(
-        reply,
-        (reply) => reply.exit._tag !== "Success" || reply.exit.value._tag !== "Suspended"
-      )
-      if (Option.isSome(nonSuspendedReply)) {
+      if (isRunSettled(reply)) {
         return Option.none()
       }
 
@@ -384,12 +428,7 @@ export const make = Effect.gen(function*() {
 
       return requestId
     },
-    Effect.retry({
-      while: (e) => e._tag === "PersistenceError",
-      times: 3,
-      schedule: Schedule.exponential(250)
-    }),
-    Effect.orDie
+    retryPersistenceBounded
   )
 
   const engine = WorkflowEngine.makeUnsafe({
@@ -404,33 +443,92 @@ export const make = Effect.gen(function*() {
             const activation = yield* CurrentActivationScope
             let pending = pendingByActivation.get(activation)
             if (!pending) {
-              pending = { workflowName: workflow._tag, executionId, results: new Map() }
+              const results = new Map<string, Exit.Exit<unknown, unknown>>()
+              // A new owner must see an interrupt persisted before it took over.
+              // Publish the cache only once loaded, so a retried build repeats
+              // a failed lookup.
+              const interrupt = yield* Effect.orDie(requestReply({
+                workflow,
+                entityType: `Workflow/${workflow._tag}`,
+                executionId,
+                tag: "deferred",
+                id: InterruptSignal.name
+              }))
+              if (Option.isSome(interrupt)) {
+                const decoded = decodeDeferredWithExit(interrupt.value as any)
+                results.set(
+                  InterruptSignal.name,
+                  (decoded.exit._tag === "Success" ? decoded.exit.value : decoded.exit) as Exit.Exit<unknown, unknown>
+                )
+              }
+              const retired = Option.getOrUndefined(yield* Effect.serviceOption(CurrentRetirementLatch))
+              pending = {
+                workflowName: workflow._tag,
+                executionId,
+                results,
+                scope: Scope.makeUnsafe(),
+                retired,
+                idle: Latch.makeUnsafe(true),
+                executing: 0
+              }
+              yield* Scope.addFinalizer(activation, closeRuns(pending, true))
               pendingByActivation.set(activation, pending)
             }
             // Retain awaited names through reply persistence, including suspension.
             // Replays reuse the request id but track a fresh set of awaits.
             let currentRun: {
               readonly request: Entity.Request<any>
-              readonly awaitedDeferreds: ReadonlySet<string>
+              readonly instance: WorkflowEngine.WorkflowInstance["Service"]
+              // Activity awaits must wake the run after suspension without preempting it.
+              readonly activityAwaits: Map<string, number>
+              // Set once the exiting run starts listing its parents, so a later
+              // `parent` registration waits for the reply and wakes its own parent.
+              completing: boolean
             } | undefined
-            // Concurrent wakes share one wait for the current run to publish its reply.
+            // Concurrent automatic wakes share one wait for the current run to
+            // publish its reply. Explicit wakes cannot be dropped, because an
+            // automatic wake skips the reset of a failure suspension, so they
+            // wait outside the gate. Operator resume does not use the gate.
             const resumeGate = Semaphore.makeUnsafe(1)
-            const resumeCurrentRun = Effect.suspend(() =>
-              resumeGate.withPermitsIfAvailable(1)(
-                currentRun ? waitForRunReply(workflow, currentRun.request) : Effect.void
-              )
-            ).pipe(
-              // Release the gate before reset can start another run, so later
-              // completions can wake that replay.
-              Effect.flatMap((waited) => Option.isSome(waited) ? resume(workflow, executionId) : Effect.void),
-              ensureSuccess
+            const waitForCurrentRunReply = Effect.suspend(() =>
+              currentRun ? waitForRunReply(workflow, currentRun.request) : Effect.void
             )
+            const resumeCurrentRun = (mode: WakeMode) =>
+              ensureSuccess(
+                mode === "explicit"
+                  ? Effect.andThen(waitForCurrentRunReply, resume(workflow, executionId, mode))
+                  : resumeGate.withPermitsIfAvailable(1)(waitForCurrentRunReply).pipe(
+                    // Release the gate before reset can start another run, so later
+                    // completions can wake that replay.
+                    Effect.flatMap((waited) =>
+                      Option.isSome(waited) ? resume(workflow, executionId, mode) : Effect.void
+                    )
+                  )
+              )
+            // An asynchronous reply releases the RPC concurrency permit while
+            // the effect waits; the pending request still occupies mailbox capacity.
+            // The activation owns the fiber so it survives handler rebuilds,
+            // but activation shutdown still interrupts it for durable redelivery.
+            const forkReply = <A>(effect: Effect.Effect<A>) => {
+              const reply = Deferred.makeUnsafe<A>()
+              return effect.pipe(
+                Deferred.into(reply),
+                Effect.forkIn(activation, { startImmediately: true }),
+                Effect.as(reply)
+              )
+            }
             return {
               run: (request: Entity.Request<any>) => {
-                const instance = WorkflowEngine.WorkflowInstance.initial(workflow, executionId)
-                currentRun = { request, awaitedDeferreds: instance.awaitedDeferreds }
+                // A superseded instance retained by a finalizer no longer needs its wait sets.
+                currentRun?.instance.awaitedDeferreds.clear()
+                currentRun?.instance.completedDeferreds.clear()
+                const instance = WorkflowEngine.WorkflowInstance.initial(workflow, executionId, {
+                  scope: reuseOrForkScope(currentRun?.instance.scope, pending.scope)
+                })
+                const current = { request, instance, activityAwaits: new Map<string, number>(), completing: false }
+                currentRun = current
                 const parent = (request.payload as any)[payloadParentKey] as
-                  | { workflowName: string; executionId: string }
+                  | (ParentRef & { readonly detached?: boolean })
                   | undefined
                 return execute(workflow.payloadSchema.make(request.payload) as object, executionId).pipe(
                   Effect.onExit((exit) => {
@@ -442,12 +540,41 @@ export const make = Effect.gen(function*() {
                     if (instance.abandoned) {
                       instance.suspended = false
                     }
+                    // Abandoned runs never wake parents; another owner replays them.
+                    const resumeParent = instance.abandoned ? Effect.void : ensureSuccess(Effect.gen(function*() {
+                      current.completing = true
+                      const parents = (yield* storage.requestsForAddress({ address, tag: "parent" }))
+                        .map((registration) => registration.payload as ParentRef)
+                      // Registrations are unique by parent; only an older caller's payload parent can repeat one.
+                      if (parent && !parent.detached && !parents.some((ref) => sameParent(ref, parent))) {
+                        parents.push(parent)
+                      }
+                      for (const ref of parents) {
+                        yield* sendResumeParent(ref, executionId)
+                      }
+                    }))
                     if (
                       !instance.suspended &&
                       !instance.abandoned &&
                       !(suspendOnFailure && exit._tag === "Failure")
                     ) {
-                      return parent ? ensureSuccess(sendResumeParent(parent, executionId)) : Effect.void
+                      if (exit._tag === "Success" || !Cause.hasInterruptsOnly(exit.cause)) {
+                        return resumeParent
+                      }
+                      // `interruptUnsafe` cuts the run off without a result and
+                      // its replay applies the interrupt. Retain the scope like a
+                      // suspended run, so `closeRuns` supersedes it and only the
+                      // final run's compensations observe the interrupt.
+                      return engine.deferredResult(InterruptSignal).pipe(
+                        Effect.flatMap((maybeExit) => {
+                          if (Option.isNone(maybeExit)) {
+                            return resumeParent
+                          }
+                          instance.suspended = true
+                          return Effect.void
+                        }),
+                        Effect.orDie
+                      )
                     }
                     return engine.deferredResult(InterruptSignal).pipe(
                       Effect.flatMap((maybeExit) => {
@@ -456,61 +583,78 @@ export const make = Effect.gen(function*() {
                         }
                         instance.suspended = false
                         instance.interrupted = true
-                        return Effect.andThen(
-                          Effect.ignore(clearClock({ workflow, executionId })),
-                          Effect.withFiber<void>((fiber) => Effect.interruptible(Fiber.interrupt(fiber)))
+                        // The interrupt completes the run, so wake the parent
+                        // to observe it.
+                        return Effect.ignore(clearClock({ workflow, executionId })).pipe(
+                          Effect.andThen(resumeParent),
+                          Effect.andThen(
+                            Effect.withFiber<void>((fiber) => Effect.interruptible(Fiber.interrupt(fiber)))
+                          )
                         )
                       }),
                       Effect.orDie
                     )
                   }),
-                  Workflow.intoResult,
+                  // Deferred wakes interrupt only the body, so `intoResult` still reports `Suspended`.
                   (effect) => deferredState.trackRun(instance, effect),
+                  Workflow.intoResult,
+                  Effect.onExit((exit) =>
+                    Exit.isSuccess(exit) && exit.value._tag === "Suspended"
+                      ? Effect.void
+                      : closeRuns(pending, instance.abandoned)
+                  ),
+                  Effect.provideService(WorkflowEngine.WorkflowInstance, instance),
                   // Request middleware and local callers may carry another entity's context.
                   Effect.provideService(CurrentActivationScope, activation)
                 ) as any
               },
 
               activity(request: Entity.Request<any>) {
-                const payload = request.payload as { name: string; attempt: number }
-                const activityId = `${executionId}/${payload.name}`
-                const instance = WorkflowEngine.WorkflowInstance.initial(workflow, executionId)
-                interruptedActivities.delete(activityId)
-                return Effect.gen(function*() {
-                  let entry = activities.get(activityId)
-                  while (!entry) {
-                    const latch = Latch.makeUnsafe()
-                    activityLatches.set(activityId, latch)
-                    yield* latch.await
-                    entry = activities.get(activityId)
-                  }
-                  const context = entry.context.pipe(
-                    Context.add(WorkflowEngine.WorkflowInstance, instance),
-                    Context.add(CurrentActivationScope, activation),
-                    Context.add(Activity.CurrentAttempt, payload.attempt)
-                  )
-                  return yield* entry.activity.executeEncoded.pipe(
-                    Effect.provideContext(context)
-                  )
-                }).pipe(
+                const payload = request.payload as { name: string; attempt: number; withTransaction: boolean }
+                const activityId = activityRegistrationKey(executionId, payload.name, payload.attempt)
+                const instance = WorkflowEngine.WorkflowInstance.initial(workflow, executionId, {
+                  awaitedDeferreds: currentRun?.activityAwaits
+                })
+                const entry = activities.get(activityId)
+                if (!entry) {
+                  // Replay may never register a losing race activity. Answer it
+                  // without waiting; a later registration can reset this reply.
+                  return Effect.succeed(new Workflow.Suspended({})).pipe(Rpc.wrap({ fork: true }))
+                }
+                // The request is redelivered when its reply could not be saved.
+                // A transaction rolled the activity back, so it runs again.
+                if (entry.result && !payload.withTransaction) {
+                  return Effect.succeed(entry.result).pipe(Rpc.wrap({ fork: true }))
+                }
+                const context = entry.context.pipe(
+                  Context.add(WorkflowEngine.WorkflowInstance, instance),
+                  Context.add(CurrentActivationScope, activation),
+                  Context.add(Activity.CurrentAttempt, payload.attempt)
+                )
+                pending.executing++
+                pending.idle.closeUnsafe()
+                return entry.activity.executeEncoded.pipe(
+                  Effect.provideContext(context),
                   Workflow.intoResult,
+                  Effect.provideService(RetryingExecution, Context.get(entry.context, RetryingExecution)),
+                  Effect.tap((result) =>
+                    Effect.sync(() => {
+                      entry.result = result
+                    })
+                  ),
                   Effect.catchCause((cause) => {
                     // we only want to store interrupts as suspends when the
                     // client requested it
                     const suspend = cause.reasons.some((f) =>
                       f._tag === "Interrupt" && f.annotations.has(ClientAbort.key)
                     )
-                    if (suspend) {
-                      interruptedActivities.add(activityId)
-                      return Effect.succeed(new Workflow.Suspended({}))
-                    }
-                    return Effect.failCause(cause)
+                    return suspend ? Effect.succeed(new Workflow.Suspended({})) : Effect.failCause(cause)
                   }),
+                  Effect.ensuring(Effect.sync(() => {
+                    if (--pending.executing === 0) pending.idle.openUnsafe()
+                  })),
                   Effect.provideService(WorkflowEngine.WorkflowInstance, instance),
                   Effect.provideService(Activity.CurrentAttempt, payload.attempt),
-                  Effect.ensuring(Effect.sync(() => {
-                    activities.delete(activityId)
-                  })),
                   Rpc.wrap({ fork: true, uninterruptible: true })
                 )
               },
@@ -518,33 +662,53 @@ export const make = Effect.gen(function*() {
               deferred: (request: Entity.Request<any>) => {
                 const payload = request.payload as any
                 pending.results.set(payload.name, payload.exit)
+                const mode: WakeMode = payload.name === InterruptSignal.name ? "explicit" : "automatic"
                 // Await registers before reading the cache. If this run has not
                 // registered yet, a later await will see the result just stored.
                 // Check when the wake runs and skip preemption too: interrupting
                 // a later await would require waiting for its reply before reset.
+                // A run completing its own deferred also reads it from the cache
+                // when it awaits later, unless an activity is already parked on it.
+                // A run only reads InterruptSignal while suspending, so an interrupt
+                // always waits for the current run's reply before it resets the run.
                 const wake = Effect.suspend(() =>
-                  currentRun && !currentRun.awaitedDeferreds.has(payload.name)
-                    ? ensureSuccess(resume(workflow, executionId))
-                    : deferredState.deferredDone(executionId, payload.name).pipe(Effect.andThen(resumeCurrentRun))
+                  currentRun && mode === "automatic" && !currentRun.instance.awaitedDeferreds.has(payload.name)
+                    ? currentRun.activityAwaits.has(payload.name)
+                      // Hold an activity wake until the run has published its reply.
+                      ? resumeCurrentRun(mode)
+                      : currentRun.instance.completedDeferreds.has(payload.name)
+                      ? Effect.void
+                      : ensureSuccess(resume(workflow, executionId, mode))
+                    : deferredState.deferredDone(executionId, payload.name).pipe(
+                      Effect.andThen(resumeCurrentRun(mode))
+                    )
                 )
-                // An asynchronous reply releases the RPC concurrency permit while
-                // the wake waits; the pending request still occupies mailbox capacity.
-                // The activation owns the wake so it survives handler rebuilds,
-                // but activation shutdown still interrupts it for durable redelivery.
-                const reply = Deferred.makeUnsafe<Exit.Exit<unknown, unknown>>()
-                return wake.pipe(
-                  Effect.as(payload.exit),
-                  Deferred.into(reply),
-                  Effect.forkIn(activation, { startImmediately: true }),
-                  Effect.as(reply)
-                )
+                return forkReply(Effect.as(wake, payload.exit as Exit.Exit<unknown, unknown>))
               },
 
-              resume: () => resumeCurrentRun.pipe(Rpc.wrap({ fork: true, uninterruptible: true }))
+              resume: () => resumeCurrentRun("automatic").pipe(Rpc.wrap({ fork: true, uninterruptible: true })),
+
+              parent: (request: Entity.Request<any>) => {
+                const ref = request.payload as ParentRef
+                // The exiting run may have listed parents before this
+                // registration; wait for its reply, then wake.
+                if (currentRun?.completing) {
+                  return forkReply(
+                    ensureSuccess(
+                      Effect.andThen(waitForRunReply(workflow, currentRun.request), sendResumeParent(ref, executionId))
+                    )
+                  )
+                }
+                return Effect.gen(function*() {
+                  if (isRunSettled(yield* retryPersistence(runReply(workflow, executionId)))) {
+                    yield* ensureSuccess(sendResumeParent(ref, executionId))
+                  }
+                }).pipe(Rpc.wrap({ fork: true }))
+              }
             }
           }),
-          // Alongside the run, let deferred handlers briefly acquire a permit to
-          // fork their wake and return an asynchronous reply.
+          // Alongside the run, let deferred and `parent` handlers briefly acquire a
+          // permit to fork their wake and return an asynchronous reply.
           { concurrency: 2, maxIdleTime: entityMaxIdleTime }
         ) as Effect.Effect<void, never, Scope.Scope>
         if (existing === undefined || existing === workflow) return registration
@@ -557,21 +721,41 @@ export const make = Effect.gen(function*() {
         ).pipe(Effect.andThen(registration))
       }),
 
-    execute: (workflow, { discard, executionId, parent, payload }) => {
+    execute: (workflow, { detached, discard, executionId, parent, payload }) => {
       ensureEntity(workflow)
       return RcMap.get(clients, workflow._tag).pipe(
-        Effect.flatMap((make) =>
-          make(executionId).run(
-            parent ?
+        Effect.flatMap((make) => {
+          const client = make(executionId)
+          // The shard group lets a runner without the parent's workflow address its wake.
+          const shardGroup = parent && !detached ? shardGroupFor(parent.workflow, parent.executionId) : "default"
+          const ref: ParentRef | undefined = parent && {
+            workflowName: parent.workflow._tag,
+            executionId: parent.executionId,
+            ...(shardGroup === "default" ? undefined : { shardGroup })
+          }
+          const run = client.run(
+            ref ?
               {
                 ...payload,
-                [payloadParentKey]: { workflowName: parent.workflow._tag, executionId: parent.executionId }
+                // A detached child keeps its parent for observability only.
+                [payloadParentKey]: detached ? { ...ref, detached: true } : ref
               } :
               payload,
             { discard }
           )
-        ),
-        Effect.orDie,
+          if (!ref || detached || sameParent(ref, { workflowName: workflow._tag, executionId })) {
+            return run
+          }
+          // Discarded, so an open transaction or an older runner cannot block it.
+          const register = Effect.flatMap(
+            runReply(workflow, executionId),
+            (reply) => isRunSettled(reply) ? Effect.void : client.parent(ref, { discard: true })
+          )
+          return Effect.andThen(register, run)
+        }),
+        // A failed save inside a workflow would be stored as its result. Top-level
+        // calls still fail, so their callers are not blocked during an outage.
+        parent ? retryPersistence : Effect.orDie,
         Effect.scoped
       )
     },
@@ -579,13 +763,7 @@ export const make = Effect.gen(function*() {
     poll: Effect.fnUntraced(function*(workflow, executionId) {
       const entity = ensureEntity(workflow)
       const exitSchema = Schema.toCodecJson(Rpc.exitSchema(entity.protocol.requests.get("run")!))
-      const reply = yield* requestReply({
-        workflow,
-        entityType: `Workflow/${workflow._tag}`,
-        executionId,
-        tag: "run",
-        id: ""
-      })
+      const reply = yield* runReply(workflow, executionId)
       if (Option.isNone(reply)) return Option.none()
       const exit = yield* (Schema.decodeUnknownEffect(exitSchema)(reply.value.exit) as Effect.Effect<
         Exit.Exit<any, any>,
@@ -617,34 +795,67 @@ export const make = Effect.gen(function*() {
       ))
     }),
 
-    resume: (workflow, executionId) => ensureSuccess(resume(workflow, executionId)),
+    resume: (workflow, executionId) => ensureSuccess(resume(workflow, executionId, "explicit")),
+
+    awaitComplete,
 
     activityExecute: Effect.fnUntraced(
       function*(activity, attempt) {
         const services = yield* Effect.context<WorkflowEngine.WorkflowInstance>()
         const instance = Context.get(services, WorkflowEngine.WorkflowInstance)
         yield* Effect.annotateCurrentSpan("executionId", instance.executionId)
-        const activityId = `${instance.executionId}/${activity.name}`
-        const client = (yield* RcMap.get(clientsPartial, instance.workflow._tag))(instance.executionId)
-        while (true) {
-          if (!activities.has(activityId)) {
-            activities.set(activityId, { activity, context: services })
-            const latch = activityLatches.get(activityId)
-            if (latch) {
-              yield* latch.open
-              activityLatches.delete(activityId)
-            }
+        const activityId = activityRegistrationKey(instance.executionId, activity.name, attempt)
+        // A pending interrupt replays only to rebuild compensations, so it must
+        // not run new activities. Finalizers run once `interrupted` is set.
+        if (!instance.interrupted && (yield* interruptPending(instance))) {
+          const reply = yield* retryPersistence(requestReply({
+            workflow: instance.workflow,
+            entityType: `Workflow/${instance.workflow._tag}`,
+            executionId: instance.executionId,
+            tag: "activity",
+            id: activityPrimaryKey(activity.name, attempt)
+          }))
+          // Suspend so `onExit` applies the interrupt to the run.
+          if (Option.isNone(reply) || isSuspendedReply(reply.value)) {
+            return new Workflow.Suspended({})
           }
-          const result = yield* Effect.orDie(
+        }
+        const client = (yield* RcMap.get(clientsPartial, instance.workflow._tag))(instance.executionId)
+        const entry = yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const entry: ActivityRegistration = { activity, context: services }
+            activities.set(activityId, entry)
+            return entry
+          }),
+          (entry) =>
+            Effect.sync(() => {
+              if (activities.get(activityId) === entry) activities.delete(activityId)
+            })
+        )
+        const activation = yield* Effect.serviceOption(CurrentActivationScope)
+        const pending = Option.isSome(activation) ? pendingByActivation.get(activation.value) : undefined
+        const handoff = pending?.retired &&
+            pending.workflowName === instance.workflow._tag &&
+            pending.executionId === instance.executionId
+          ? Effect.andThen(pending.retired.await, Effect.as(pending.idle.await, Option.none()))
+          : Effect.never
+        while (true) {
+          const maybeResult = yield* retryPersistence(
             client.activity({
               name: activity.name,
               attempt,
               withTransaction: Context.get(activity.annotations, ClusterSchema.WithTransaction)
             })
-          )
+          ).pipe(Effect.asSome, Effect.raceFirst(handoff))
+          // The retired entity will not run this activity. Leave the run for
+          // the next owner, which replays it and reads the saved results.
+          if (Option.isNone(maybeResult)) return yield* ClusterAbandon.interrupt
+          const result = maybeResult.value
           // If the activity has suspended and did not execute, we need to resume
           // it by resetting the attempt and re-executing.
-          if (result._tag === "Suspended" && (activities.has(activityId) || interruptedActivities.has(activityId))) {
+          if (
+            result._tag === "Suspended" && activities.get(activityId) === entry && entry.result?._tag !== "Suspended"
+          ) {
             yield* resetActivityAttempt({
               workflow: instance.workflow,
               executionId: instance.executionId,
@@ -653,7 +864,6 @@ export const make = Effect.gen(function*() {
             })
             continue
           }
-          activities.delete(activityId)
           return result
         }
       },
@@ -673,39 +883,48 @@ export const make = Effect.gen(function*() {
           if (exit) {
             return Option.some(exit)
           }
-          return yield* requestReply({
+          const requestId = yield* requestIdFor({
             workflow: instance.workflow,
             entityType: `Workflow/${instance.workflow._tag}`,
             executionId: instance.executionId,
             tag: "deferred",
             id: deferred.name
-          }).pipe(
-            Effect.map((reply) => {
-              if (Option.isNone(reply)) {
-                return Option.none<Exit.Exit<unknown, unknown>>()
-              }
-              const decoded = decodeDeferredWithExit(reply.value as any)
-              return Option.some(
-                decoded.exit._tag === "Success"
-                  ? decoded.exit.value
-                  : decoded.exit
-              )
-            })
-          )
+          })
+          if (Option.isNone(requestId)) {
+            return Option.none<Exit.Exit<unknown, unknown>>()
+          }
+          const reply = yield* replyForRequestId(requestId.value)
+          if (Option.isSome(reply)) {
+            return Option.some(deferredReplyExit(reply.value))
+          }
+          // The first completion saved under the deferred name wins, so a
+          // request the owner has not processed yet already holds the result.
+          const [request] = yield* storage.unprocessedMessagesById([requestId.value])
+          if (request?.envelope._tag === "Request") {
+            return Option.some(decodeDeferredPayload(request.envelope.payload).exit)
+          }
+          // It was processed after the first read, so its reply is stored now.
+          return Option.map(yield* replyForRequestId(requestId.value), deferredReplyExit)
         })),
-        Effect.retry({
-          while: (e) => e._tag === "PersistenceError",
-          times: 3,
-          schedule: Schedule.exponential(250)
-        }),
-        Effect.orDie
+        // Uninterruptible exit cleanup reads the interrupt signal, so bound its retries.
+        deferred.name === InterruptSignal.name ? retryPersistenceBounded : retryPersistence
       ),
 
     deferredDone: Effect.fnUntraced(
       function*({ deferredName, executionId, exit, workflowName }) {
+        const instance = yield* Effect.serviceOption(WorkflowEngine.WorkflowInstance)
+        // Activities run with their own instance, so their completions still
+        // wake a run that suspended before reaching the await. An interrupt
+        // must wake the run even when it signals itself.
+        if (
+          Option.isSome(instance) && instance.value.executionId === executionId &&
+          deferredName !== InterruptSignal.name
+        ) {
+          instance.value.completedDeferreds.add(deferredName)
+        }
         const workflow = workflows.get(workflowName)
         if (workflow) {
-          return yield* Effect.orDie(sendDiscard({
+          return yield* retryPersistence(sendDiscard({
             rpc: DeferredRpc,
             address: entityAddressFor({
               workflow,
@@ -719,7 +938,7 @@ export const make = Effect.gen(function*() {
           }))
         }
         const client = yield* RcMap.get(clientsPartial, workflowName)
-        return yield* Effect.orDie(
+        return yield* retryPersistence(
           client(executionId).deferred({
             name: deferredName,
             exit
@@ -730,27 +949,24 @@ export const make = Effect.gen(function*() {
     ),
 
     scheduleClock(workflow, options) {
-      return DateTime.now.pipe(
-        Effect.flatMap((now) =>
-          sendDiscard({
-            rpc: ClockRpc,
-            address: entityAddressFor({
-              workflow,
-              entityType: ClockEntity.type,
-              executionId: options.executionId
-            }),
-            payload: {
-              name: options.clock.name,
-              workflowName: workflow._tag,
-              wakeUp: DateTime.mapEpochMillis(
-                DateTime.addDuration(now, options.clock.duration),
-                Math.ceil
-              )
-            }
-          })
-        ),
-        Effect.orDie
-      )
+      // Compute the deadline once, so a retried save keeps the original wake-up.
+      return Effect.flatMap(DateTime.now, (now) =>
+        retryPersistence(sendDiscard({
+          rpc: ClockRpc,
+          address: entityAddressFor({
+            workflow,
+            entityType: ClockEntity.type,
+            executionId: options.executionId
+          }),
+          payload: {
+            name: options.clock.name,
+            workflowName: workflow._tag,
+            wakeUp: DateTime.mapEpochMillis(
+              DateTime.addDuration(now, options.clock.duration),
+              Math.ceil
+            )
+          }
+        })))
     }
   })
 
@@ -762,10 +978,29 @@ const retryPolicy = Schedule.min([
   Schedule.spaced("1 minute")
 ])
 
+// A transient storage failure must not become the workflow result. Activity,
+// clock, deferred and child run requests are saved under a primary key, so a
+// retry after a lost acknowledgement is deduplicated instead of stored twice.
+const retryPersistence = <A, E extends { readonly _tag: string }, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.retry({ schedule: retryPolicy, while: (e) => e._tag === "PersistenceError" }),
+    Effect.orDie
+  )
+
+const retryPersistenceBounded = <A, E extends { readonly _tag: string }, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.retry({ times: 3, schedule: Schedule.exponential(250), while: (e) => e._tag === "PersistenceError" }),
+    Effect.orDie
+  )
+
+// A cluster abandonment means this owner can no longer complete the effect, so
+// retrying it would only wait on a retired run. Re-raise it as an annotated
+// interrupt, so the activation can unwind and its shard can be released.
 const ensureSuccess = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
     Effect.sandbox,
-    Effect.retry(retryPolicy),
+    Effect.retry({ schedule: retryPolicy, while: (cause) => !ClusterAbandon.isCause(cause) }),
+    Effect.catchIf(ClusterAbandon.isCause, () => ClusterAbandon.interrupt),
     Effect.orDie
   )
 
@@ -806,7 +1041,37 @@ const DeferredRpc = Rpc.make("deferred", {
   .annotate(ClusterSchema.Persisted, true)
   .annotate(ClusterSchema.Uninterruptible, true)
 
+type WakeMode = "explicit" | "automatic"
+
+interface ActivationState {
+  readonly workflowName: string
+  readonly executionId: string
+  readonly results: Map<string, Exit.Exit<unknown, unknown>>
+  // Parent of every run's scope, so runs that suspended keep their resources
+  // and durable finalizers until the execution finishes.
+  scope: Scope.Closeable
+  // Opens when this activation retires; paired with `idle` so in-flight
+  // activities finish before any waiting run hands off to the next owner.
+  readonly retired: Latch.Latch | undefined
+  readonly idle: Latch.Latch
+  executing: number
+}
+
+const isSuspendedReply = (reply: WithExitEncoded<Workflow.ResultEncoded<any, any>>) =>
+  reply.exit._tag === "Success" && reply.exit.value._tag === "Suspended"
+
+const isRunSettled = (reply: Option.Option<WithExitEncoded<Workflow.ResultEncoded<any, any>>>) =>
+  Option.isSome(reply) && !isSuspendedReply(reply.value)
+
+const isFailedReply = (reply: WithExitEncoded<Workflow.ResultEncoded<any, any>>) =>
+  reply.exit._tag === "Success" && reply.exit.value._tag === "Suspended" && reply.exit.value.failed === true
+
 const decodeDeferredWithExit = Schema.decodeSync(Schema.toCodecJson(Reply.WithExit.schema(DeferredRpc)))
+const decodeDeferredPayload = Schema.decodeUnknownSync(Schema.toCodecJson(DeferredRpc.payloadSchema))
+const deferredReplyExit = (reply: WithExitEncoded<Workflow.ResultEncoded<any, any>>): Exit.Exit<unknown, unknown> => {
+  const decoded = decodeDeferredWithExit(reply as any)
+  return decoded.exit._tag === "Success" ? decoded.exit.value : decoded.exit
+}
 
 const ResumeRpc = Rpc.make("resume", {
   // Older persisted resume envelopes have an empty payload and use the empty key.
@@ -814,6 +1079,24 @@ const ResumeRpc = Rpc.make("resume", {
   // Different children must not share an in-flight wake: the parent may have
   // already started another run when the next child finishes.
   primaryKey: ({ childExecutionId }) => childExecutionId ?? ""
+})
+  .annotate(ClusterSchema.Persisted, true)
+  .annotate(ClusterSchema.Uninterruptible, "server")
+
+const ParentRefSchema = Schema.Struct({
+  workflowName: Schema.String,
+  executionId: Schema.String,
+  shardGroup: Schema.optional(Schema.String)
+})
+type ParentRef = typeof ParentRefSchema.Type
+
+// The shard group only routes the wake, so it is not part of a parent's identity.
+const sameParent = (a: ParentRef, b: ParentRef) => a.workflowName === b.workflowName && a.executionId === b.executionId
+
+const ParentRpc = Rpc.make("parent", {
+  payload: ParentRefSchema.fields,
+  // Length-prefixed so an execution id containing a separator cannot collide.
+  primaryKey: (parent) => `${parent.workflowName.length}:${parent.workflowName}:${parent.executionId}`
 })
   .annotate(ClusterSchema.Persisted, true)
   .annotate(ClusterSchema.Uninterruptible, "server")
@@ -832,8 +1115,8 @@ const makeWorkflowEntity = (workflow: Workflow.Any) =>
       payload: {
         ...workflow.payloadSchema.fields,
         [payloadParentKey]: Schema.optional(Schema.Struct({
-          workflowName: Schema.String,
-          executionId: Schema.String
+          ...ParentRefSchema.fields,
+          detached: Schema.optional(Schema.Boolean)
         }))
       },
       primaryKey: () => "",
@@ -847,17 +1130,26 @@ const makeWorkflowEntity = (workflow: Workflow.Any) =>
 
     DeferredRpc,
     ResumeRpc,
+    ParentRpc,
     ActivityRpc
   ]).annotateMerge(workflow.annotations)
 
 const makePartialWorkflowEntity = (workflowName: string) =>
   Entity.make(`Workflow/${workflowName}`, [
     DeferredRpc,
-    ResumeRpc,
     ActivityRpc
   ])
 
+interface ActivityRegistration {
+  readonly activity: Activity.Any
+  readonly context: Context.Context<any>
+  result?: Workflow.Result<any, any> | undefined
+}
+
 const activityPrimaryKey = (activity: string, attempt: number) => `${activity}/${attempt}`
+
+const activityRegistrationKey = (executionId: string, activity: string, attempt: number) =>
+  `${executionId}/${activityPrimaryKey(activity, attempt)}`
 
 class ClockPayload extends Schema.Class<ClockPayload>(`Workflow/DurableClock/Run`)({
   name: Schema.String,

@@ -6,6 +6,7 @@
  * supports byte ranges, converts Web `File` values to readable streams, and
  * fills in content type and content length headers when needed.
  *
+ * @stability unstable
  * @since 4.0.0
  */
 import * as NodeHttpCompression from "@effect/platform-node-shared/NodeHttpCompression"
@@ -20,9 +21,41 @@ import * as Mime from "effect/http/Mime"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Fs from "node:fs"
-import { Readable } from "node:stream"
+import { pipeline, Readable } from "node:stream"
+import { type ReadableStream, TransformStream } from "node:stream/web"
 import * as NodeFileSystem from "./NodeFileSystem.ts"
 import * as NodeStream from "./NodeStream.ts"
+
+// Keep the native Raw/pipeline path without opening discarded response bodies.
+const lazyReadable = (evaluate: () => Readable, onDestroy?: () => void): Readable => {
+  let source: Readable | undefined
+  return new Readable({
+    read() {
+      if (source === undefined) {
+        try {
+          source = evaluate()
+        } catch (cause) {
+          this.destroy(cause instanceof Error ? cause : new Error(String(cause)))
+          return
+        }
+        source.on("data", (chunk) => {
+          if (!this.push(chunk)) source!.pause()
+        })
+        source.once("end", () => this.push(null))
+        source.once("error", (cause) => this.destroy(cause))
+        source.once("close", () => {
+          if (!source!.readableEnded) this.destroy(new Error("Response stream closed prematurely"))
+        })
+      }
+      source.resume()
+    },
+    destroy(error, callback) {
+      source?.destroy(error ?? undefined)
+      onDestroy?.()
+      callback(error)
+    }
+  })
+}
 
 // replaces the response body while keeping every other field, dropping the
 // now-stale Content-Length header
@@ -49,17 +82,18 @@ const compression = NodeHttpCompression.make({
         ))
       }
       case "Raw": {
-        const readable = body.body instanceof Readable
-          ? body.body
-          : Readable.fromWeb(new Response(body.body as BodyInit).body as any)
-        const transform = NodeHttpCompression.compressTransform(algorithm, options)
-        readable.on("error", (cause) => transform.destroy(cause))
-        transform.on("error", (cause) => readable.destroy(cause))
-        transform.on("close", () => readable.destroy())
+        let readable = body.body instanceof Readable ? body.body : undefined
+        const compressed = lazyReadable(() => {
+          const transform = NodeHttpCompression.compressTransform(algorithm, options)
+          readable ??= Readable.fromWeb(new Response(body.body as BodyInit).body as any)
+          return pipeline(readable, transform, (cause) => {
+            if (cause) compressed.destroy(cause)
+          })
+        }, () => readable?.destroy())
         return Effect.succeed(
           compressedBody(
             response,
-            HttpBody.raw(readable.pipe(transform), {
+            HttpBody.raw(compressed, {
               contentType: response.headers["content-type"] ?? body.contentType
             })
           )
@@ -72,10 +106,13 @@ const compression = NodeHttpCompression.make({
   }
 })
 
+const clampBytes = (value: number, max: number) => Math.min(max, Math.max(0, Math.trunc(value) || 0))
+
 /**
  * Creates the Node `HttpPlatform`, serving file responses from Node readable
  * streams and adding MIME type and content-length headers when needed.
  *
+ * @stability unstable
  * @category constructors
  * @since 4.0.0
  */
@@ -83,9 +120,11 @@ export const make = Platform.make({
   platform: "node",
   compression,
   fileResponse(path, status, statusText, headers, start, end, contentLength) {
-    const stream = contentLength === BigInt(0)
-      ? Readable.from([])
-      : Fs.createReadStream(path, { start, end: end === undefined ? undefined : end - 1 })
+    const stream = lazyReadable(() =>
+      contentLength === BigInt(0)
+        ? Readable.from([])
+        : Fs.createReadStream(path, { start, end: end === undefined ? undefined : end - 1 })
+    )
     return ServerResponse.raw(stream, {
       headers: {
         ...headers,
@@ -97,21 +136,46 @@ export const make = Platform.make({
       statusText
     })
   },
-  fileWebResponse(file, status, statusText, headers, _options) {
-    return ServerResponse.raw(Readable.fromWeb(file.stream() as any), {
-      headers: Headers.merge(
-        headers,
-        Headers.fromRecordUnsafe({
-          "content-type": headers["content-type"] ??
-            (file.type === ""
-              ? Option.getOrElse(Mime.getType(file.name), () => "application/octet-stream")
-              : file.type),
-          "content-length": file.size.toString()
-        })
-      ),
-      status,
-      statusText
-    })
+  fileWebResponse(file, status, statusText, headers, options) {
+    const offset = clampBytes(options?.offset ?? 0, file.size)
+    const length = clampBytes(options?.bytesToRead ?? Infinity, file.size - offset)
+    return ServerResponse.raw(
+      lazyReadable(() => {
+        if (length === 0) return Readable.from([])
+        const source = file.stream() as ReadableStream<Uint8Array>
+        if (length === file.size) return Readable.fromWeb(source)
+
+        let skip = offset
+        let remaining = length
+        return Readable.fromWeb(source.pipeThrough(
+          new TransformStream<Uint8Array, Uint8Array>({
+            transform(chunk, controller) {
+              const start = Math.min(skip, chunk.length)
+              skip -= start
+              const count = Math.min(remaining, chunk.length - start)
+              if (count === 0) return
+              controller.enqueue(chunk.subarray(start, start + count))
+              remaining -= count
+              if (remaining === 0) controller.terminate()
+            }
+          })
+        ))
+      }),
+      {
+        headers: Headers.merge(
+          headers,
+          Headers.fromRecordUnsafe({
+            "content-type": headers["content-type"] ??
+              (file.type === ""
+                ? Option.getOrElse(Mime.getType(file.name), () => "application/octet-stream")
+                : file.type),
+            "content-length": length.toString()
+          })
+        ),
+        status,
+        statusText
+      }
+    )
   }
 })
 
@@ -119,6 +183,7 @@ export const make = Platform.make({
  * Provides the Node `HttpPlatform` together with the filesystem and ETag
  * services it needs for file responses.
  *
+ * @stability unstable
  * @category layers
  * @since 4.0.0
  */

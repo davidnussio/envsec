@@ -7,6 +7,12 @@
  * logger references, console routing helpers, built-in formatters, batching,
  * file logging, and layers for installing loggers.
  *
+ * When a log effect (`Effect.log`, `Effect.logWithLevel`, or a level-specific
+ * variant) invokes a logger, it does so synchronously in the logging fiber
+ * before the log effect completes. A logger that defers work says so in its own
+ * documentation, as `batched` and `toFile` do.
+ *
+ * @stability stable
  * @since 2.0.0
  */
 import * as Array from "./Array.ts"
@@ -36,9 +42,9 @@ const TypeId = "~effect/Logger"
  *
  * **Details**
  *
- * The runtime calls `log` with the message, level, cause, fiber, and timestamp
- * for each log event. Use `Logger.layer` to install one or more loggers for an
- * effect.
+ * The runtime calls `log` synchronously, in the fiber that logs, with the
+ * message, level, cause, fiber, and timestamp for each log event. Use
+ * `Logger.layer` to install one or more loggers for an effect.
  *
  * **Example** (Creating custom loggers)
  *
@@ -58,6 +64,7 @@ const TypeId = "~effect/Logger"
  * messages // => ["[Info] Hello World"]
  * ```
  *
+ * @stability stable
  * @category models
  * @since 2.0.0
  */
@@ -95,6 +102,7 @@ export interface Logger<in Message, out Output> extends Pipeable {
  * outputs // => [{ message: ["Processing request"], level: "Info", hasCause: false }]
  * ```
  *
+ * @stability stable
  * @category options
  * @since 2.0.0
  */
@@ -121,6 +129,7 @@ export interface Options<out Message> {
  * Logger.isLogger({ log: () => {} }) // => false
  * ```
  *
+ * @stability stable
  * @category guards
  * @since 4.0.0
  */
@@ -156,6 +165,7 @@ export const isLogger = (u: unknown): u is Logger<unknown, unknown> => Predicate
  * messages // => [["Hello from custom logger"]]
  * ```
  *
+ * @stability stable
  * @category services
  * @since 4.0.0
  */
@@ -179,6 +189,7 @@ export const CurrentLoggers: Context.Reference<ReadonlySet<Logger<unknown, any>>
  * @see {@link consolePretty} for the TTY-mode pretty console logger affected by this reference
  * @see {@link withConsoleError} for routing a specific formatter logger to `console.error`
  *
+ * @stability stable
  * @category services
  * @since 4.0.0
  */
@@ -191,6 +202,10 @@ export const LogToStderr: Context.Reference<boolean> = effect.LogToStderr
  *
  * Use when an existing logger's output should be transformed without recreating the
  * logging logic.
+ *
+ * **Details**
+ *
+ * The returned logger calls `self` and then `f` inside the same `log` call.
  *
  * **Example** (Transforming logger output)
  *
@@ -214,6 +229,7 @@ export const LogToStderr: Context.Reference<boolean> = effect.LogToStderr
  * outputs // => [{ message: "HELLO" }]
  * ```
  *
+ * @stability stable
  * @category mapping
  * @since 2.0.0
  */
@@ -238,6 +254,10 @@ export const map = dual<
  * Use when a logger's string or object output should be routed to `console.log` for
  * development or debugging.
  *
+ * **Details**
+ *
+ * Writes to the console inside the `log` call.
+ *
  * **Example** (Writing logger output with console.log)
  *
  * ```ts import.meta.vitest
@@ -259,6 +279,7 @@ export const map = dual<
  * await Effect.runPromise(program) // => ["Info: Hello World"]
  * ```
  *
+ * @stability stable
  * @category logging
  * @since 2.0.0
  */
@@ -277,6 +298,10 @@ export const withConsoleLog = <Message, Output>(
  *
  * Use when logger output should be routed to `console.error`, such as error logs that
  * should appear on stderr instead of stdout.
+ *
+ * **Details**
+ *
+ * Writes to the console inside the `log` call.
  *
  * **Example** (Writing logger output with console.error)
  *
@@ -299,6 +324,7 @@ export const withConsoleLog = <Message, Output>(
  * await Effect.runPromise(program) // => ["ERROR: Database connection failed"]
  * ```
  *
+ * @stability stable
  * @category logging
  * @since 2.0.0
  */
@@ -315,8 +341,9 @@ export const withConsoleError = <Message, Output>(
  *
  * **Details**
  *
- * Will use the appropriate console method (i.e. `console.log`, `console.error`,
- * etc.) based upon the current `LogLevel`.
+ * Writes to the console inside the `log` call. Will use the appropriate console
+ * method (i.e. `console.log`, `console.error`, etc.) based upon the current
+ * `LogLevel`.
  *
  * `Debug` uses `console.debug`, `Info` uses `console.info`, `Trace` uses
  * `console.trace`, `Warn` uses `console.warn`, `Error` and `Fatal` use
@@ -353,6 +380,7 @@ export const withConsoleError = <Message, Output>(
  * messages // => expected
  * ```
  *
+ * @stability stable
  * @category logging
  * @since 3.8.0
  */
@@ -446,6 +474,12 @@ const format = (
  *
  * The log function receives an options object containing the message, log level,
  * cause, fiber information, and timestamp, and should return the desired output.
+ * `log` is called synchronously in the fiber that logs, before the log effect
+ * completes.
+ *
+ * **Gotchas**
+ *
+ * If `log` throws, the log effect dies with the thrown value as a defect.
  *
  * **Example** (Creating loggers from functions)
  *
@@ -465,6 +499,7 @@ const format = (
  * outputs // => ["Info: Hello World"]
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
@@ -483,6 +518,7 @@ export const make: <Message, Output>(
  * Logger.isLogger(Logger.defaultLogger) // => true
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
@@ -518,6 +554,7 @@ export const defaultLogger: Logger<unknown, void> = effect.defaultLogger
  * await Effect.runPromise(program) // => ["level=INFO message=\"Application started\""]
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 4.0.0
  */
@@ -553,6 +590,7 @@ export const formatSimple = effect.loggerMake(format(escapeDoubleQuotes))
  * await Effect.runPromise(program) // => ["level=INFO message=\"User login\""]
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 4.0.0
  */
@@ -588,6 +626,7 @@ export const formatLogFmt = effect.loggerMake(format(JSON.stringify, 0))
  * await Effect.runPromise(program) // => [{ message: "User action", level: "INFO" }]
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 4.0.0
  */
@@ -658,6 +697,7 @@ export const formatStructured: Logger<unknown, {
  * await Effect.runPromise(program) // => ["{\"message\":\"Server started\",\"level\":\"INFO\"}"]
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 4.0.0
  */
@@ -668,9 +708,11 @@ export const formatJson = map(formatStructured, Formatter.formatJson)
  *
  * **Details**
  *
- * The returned effect starts a scoped background process that periodically
- * passes buffered outputs to `flush`. When the scope closes, the background
- * process is interrupted and any remaining buffered entries are flushed.
+ * The returned logger formats each event with `self` and buffers the output
+ * during the log call. A background fiber passes pending entries to `flush`
+ * once per window, skipping empty windows. When the scope closes, the
+ * background fiber is interrupted and the scope finalizer flushes any remaining
+ * entries.
  *
  * **Example** (Batching logger output)
  *
@@ -696,6 +738,7 @@ export const formatJson = map(formatStructured, Formatter.formatJson)
  * flushed // => [["Event 1", "Event 2"]]
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
@@ -720,16 +763,16 @@ export const batched = dual<
     readonly flush: (messages: Array<NoInfer<Output>>) => Effect.Effect<void>
   }
 ): Effect.Effect<Logger<Message, void>, never, Scope.Scope> =>
-  effect.flatMap(effect.scope, (scope) => {
+  effect.suspend(() => {
     let buffer: Array<Output> = []
-    const flush = effect.suspend(() => {
+    const flush = effect.uninterruptible(effect.suspend(() => {
       if (buffer.length === 0) {
         return effect.void
       }
       const arr = buffer
       buffer = []
       return options.flush(arr)
-    })
+    }))
 
     return effect.uninterruptibleMask((restore) =>
       restore(
@@ -739,8 +782,12 @@ export const batched = dual<
         )
       ).pipe(
         effect.forkDetach,
-        effect.flatMap((fiber) => effect.scopeAddFinalizerExit(scope, () => effect.fiberInterrupt(fiber))),
-        effect.andThen(effect.addFinalizer(() => flush)),
+        effect.flatMap((fiber) =>
+          effect.addFinalizer(() =>
+            // Wait for any in-flight flush before draining the remaining buffer.
+            effect.andThen(effect.fiberInterrupt(fiber), flush)
+          )
+        ),
         effect.as(
           effect.loggerMake((options) => {
             buffer.push(self.log(options))
@@ -795,6 +842,7 @@ export const batched = dual<
  *
  * @see {@link consolePrettyBrowser} for browser-specific implementation
  * @see {@link consolePrettyTty} for the TTY-mode implementation
+ * @stability stable
  * @category constructors
  * @since 4.0.0
  */
@@ -832,6 +880,7 @@ export const consolePretty: (
  * ```
  *
  * @see {@link consolePretty} for the platform-independent implementation
+ * @stability stable
  * @category constructors
  * @since 4.0.0
  */
@@ -884,6 +933,7 @@ export const consolePrettyBrowser: (
  * ```
  *
  * @see {@link consolePretty} for the platform-independent implementation
+ * @stability stable
  * @category constructors
  * @since 4.0.0
  */
@@ -911,6 +961,7 @@ export const consolePrettyTty: (
  * Logger.isLogger(Logger.consoleLogFmt) // => true
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 4.0.0
  */
@@ -936,6 +987,7 @@ export const consoleLogFmt: Logger<unknown, void> = withConsoleLog(formatLogFmt)
  * Logger.isLogger(Logger.consoleStructured) // => true
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 4.0.0
  */
@@ -959,6 +1011,7 @@ export const consoleStructured: Logger<unknown, void> = withConsoleLog(formatStr
  * Logger.isLogger(Logger.consoleJson) // => true
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 4.0.0
  */
@@ -970,8 +1023,10 @@ export const consoleJson: Logger<unknown, void> = withConsoleLog(formatJson)
  * **Details**
  *
  * This logger integrates logging with distributed tracing by recording
- * all log messages as events on the current trace span, making them visible
- * in tracing tools like OpenTelemetry, Jaeger, or Zipkin.
+ * all log messages as events on the current local span, making them visible
+ * in tracing tools like OpenTelemetry, Jaeger, or Zipkin. A log made with no
+ * current span, or while the nearest parent span is an `ExternalSpan`, is not
+ * recorded by this logger.
  *
  * This logger is included in the default set of loggers for all Effect programs,
  * so log messages automatically appear as span events unless you override the
@@ -989,6 +1044,7 @@ export const consoleJson: Logger<unknown, void> = withConsoleLog(formatJson)
  * Effect.runSync(program)
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
@@ -1021,6 +1077,7 @@ export const tracerLogger: Logger<unknown, void> = effect.tracerLogger
  * messages // => [["Application started"]]
  * ```
  *
+ * @stability stable
  * @category layers
  * @since 4.0.0
  */
@@ -1053,9 +1110,10 @@ export const layer = <
  *
  * **Details**
  *
- * The returned effect requires `FileSystem` and `Scope`. The file logger batches
- * string output, writes each batch to the specified path, and flushes remaining
- * entries when the scope closes.
+ * The returned effect requires `FileSystem` and `Scope`. The file logger is
+ * built on `batched`, so each log call formats and buffers its string output.
+ * Each flushed batch is written to the specified path, and remaining entries
+ * are flushed when the scope closes.
  *
  * **Example** (Writing JSON logs to a file)
  *
@@ -1109,6 +1167,7 @@ export const layer = <
  * writes // => ["Application started"]
  * ```
  *
+ * @stability unstable
  * @category logging
  * @since 4.0.0
  */
