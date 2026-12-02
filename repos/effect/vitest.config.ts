@@ -9,6 +9,8 @@ const isNode = typeof process !== "undefined" &&
   !isDeno &&
   !isBun
 const integrationTestsEnabled = process.env.EFFECT_INTEGRATION_TESTS === "1"
+// Set EFFECT_MSSQL_INTEGRATION_TESTS=0 to skip only the MSSQL integration tests.
+const mssqlIntegrationTestsDisabled = integrationTestsEnabled && process.env.EFFECT_MSSQL_INTEGRATION_TESTS === "0"
 const clusterTestsEnabled = process.env.EFFECT_CLUSTER_TESTS === "1"
 
 const project = (
@@ -54,6 +56,15 @@ export const exclude = [
   "**/vitest.*"
 ]
 
+// These suites install schema compilers into the global registry, which
+// cannot be undone, so each file needs its own module graph.
+const effectIsolatedTests = [
+  "test/schema/HMR.test.ts",
+  "test/schema/SchemaAOTCompiler*.test.ts",
+  "test/schema/SchemaCompiler*.test.ts",
+  "test/schema/SchemaJITCompiler*.test.ts"
+]
+
 const shared: ViteUserConfig = {
   optimizeDeps: {
     exclude: ["bun:sqlite"]
@@ -86,31 +97,51 @@ const shared: ViteUserConfig = {
 export default defineConfig({
   test: {
     passWithNoTests: true,
+    // The shared cluster storage suite runs MSSQL alongside the other databases.
+    ...(mssqlIntegrationTestsDisabled ? { testNamePattern: /^(?!.*SqlMessageStorage > mssql > )/ } : {}),
     projects: [
+      ...project("scripts", "scripts", true, {}, undefined, ["codemods/jsdoc.test.ts"]),
+      // Node reuses workers across effect test files, which skips re-importing
+      // the effect module graph for every file.
       ...project(
         "effect",
         "packages/effect",
         true,
-        {},
-        isBun
-          ? [
-            ...exclude,
-            // These tests assert Node-specific Web API or stack trace behavior.
-            "test/reactivity/Atom.test.ts",
-            "test/schema/Schema.test.ts",
-            "test/schema/SchemaGetter.test.ts",
-            "test/schema/toCodec.test.ts",
-            "test/schema/toDifferJsonPatch.test.ts",
-            "test/http/HttpEffect.test.ts",
-            "test/http/HttpServerRequest.test.ts"
-          ]
-          : undefined
+        { test: { isolate: !isNode } },
+        [
+          ...exclude,
+          ...effectIsolatedTests,
+          ...(isBun
+            ? [
+              // These tests assert Node-specific Web API or stack trace behavior.
+              "test/reactivity/Atom.test.ts",
+              "test/schema/Schema.test.ts",
+              "test/schema/SchemaGetter.test.ts",
+              "test/schema/toCodec.test.ts",
+              "test/schema/toDifferJsonPatch.test.ts",
+              "test/http/HttpEffect.test.ts",
+              "test/http/HttpServerRequest.test.ts"
+            ]
+            : [])
+        ]
       ),
+      ...project("effect-isolated", "packages/effect", true, {}, undefined, effectIsolatedTests),
+      ...project("@effect/ai-amazon-bedrock", "packages/ai/amazon-bedrock"),
       ...project("@effect/ai-anthropic", "packages/ai/anthropic"),
+      ...project("@effect/ai-cloudflare", "packages/ai/cloudflare"),
       ...project("@effect/ai-openai", "packages/ai/openai"),
       ...project("@effect/ai-typesafe", "packages/ai/typesafe"),
       ...project("@effect/ai-openai-compat", "packages/ai/openai-compat"),
       ...project("@effect/ai-openrouter", "packages/ai/openrouter"),
+      ...project("@effect/chat-slack", "packages/chat/slack"),
+      ...project("@effect/chat-whatsapp", "packages/chat/whatsapp"),
+      // dfx imports `effect`, which has to be the same instance as the tests'
+      // for things like `Redacted` to work, so vite resolves it too.
+      ...project("@effect/chat-discord", "packages/chat/discord", true, {
+        test: { server: { deps: { inline: ["dfx"] } } }
+      }),
+      ...project("@effect/chat-teams", "packages/chat/teams"),
+      ...project("@effect/chat-telegram", "packages/chat/telegram"),
       ...project("@effect/atom-react", "packages/atom/react", true, {
         test: {
           environment: "jsdom",
@@ -146,6 +177,11 @@ export default defineConfig({
         }
       }),
       ...project("@effect/platform-bun", "packages/platform/bun", isBun),
+      ...project("@effect/platform-cloudflare", "packages/platform/cloudflare", !isDeno, {
+        test: {
+          setupFiles: [path.join(import.meta.dirname, "packages/platform/cloudflare/vitest.setup.ts")]
+        }
+      }),
       ...project("@effect/platform-deno", "packages/platform/deno", isDeno),
       ...project("@effect/platform-node", "packages/platform/node", isNode),
       ...project(
@@ -175,7 +211,13 @@ export default defineConfig({
       ...project("@effect/sql-clickhouse", "packages/sql/clickhouse"),
       ...project("@effect/sql-d1", "packages/sql/d1", !isDeno),
       ...project("@effect/sql-libsql", "packages/sql/libsql"),
-      ...project("@effect/sql-mssql", "packages/sql/mssql"),
+      ...project(
+        "@effect/sql-mssql",
+        "packages/sql/mssql",
+        true,
+        {},
+        mssqlIntegrationTestsDisabled ? [...exclude, "**/*.integration.test.{ts,tsx}"] : undefined
+      ),
       // MySQL starts a fresh container per integration test suite, so avoid competing
       // with the other container-backed projects on integration-test runners.
       ...project(
@@ -204,7 +246,7 @@ export default defineConfig({
         // Miniflare needs Node/Bun; keep the in-process client tests on Deno.
         isDeno ? [...exclude, "test/Miniflare.test.ts"] : undefined
       ),
-      ...project("@effect/sql-sqlite-node", "packages/sql/sqlite-node", isNode),
+      ...project("@effect/sql-sqlite-node", "packages/sql/sqlite-node", isNode || isDeno),
       ...project("@effect/sql-sqlite-react-native", "packages/sql/sqlite-react-native"),
       ...project("@effect/sql-sqlite-wasm", "packages/sql/sqlite-wasm"),
       ...project("@effect/ai-codegen", "packages/tools/ai-codegen", isNode),
@@ -213,7 +255,9 @@ export default defineConfig({
       ...project("@effect/doctest", "packages/tools/doctest"),
       ...project("@effect/docgen", "packages/tools/docgen"),
       ...project("@effect/jsdocs", "packages/tools/jsdocs"),
+      ...project("@effect/npm-promote", "packages/tools/npm-promote"),
       ...project("@effect/openapi-generator", "packages/tools/openapi-generator"),
+      ...project("@effect/graphql-generator", "packages/tools/graphql-generator"),
       ...project("@effect/utils", "packages/tools/utils", isNode),
       ...project("@effect/oxc", "packages/tools/oxc")
     ]

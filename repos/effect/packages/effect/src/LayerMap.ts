@@ -7,12 +7,14 @@
  * keyed resource families such as tenant clients, regional connections, or
  * environment-specific services.
  *
+ * @stability unstable
  * @since 3.14.0
  */
 import * as Context from "./Context.ts"
 import * as Duration from "./Duration.ts"
 import * as Effect from "./Effect.ts"
 import { identity } from "./Function.ts"
+import * as InternalRecord from "./internal/record.ts"
 import { getStackTraceLimit, setStackTraceLimit } from "./internal/stackTraceLimit.ts"
 import * as Layer from "./Layer.ts"
 import type * as Option from "./Option.ts"
@@ -72,6 +74,7 @@ type IdleTimeToLiveInput<K> = Duration.Input | ((key: K) => Duration.Input)
  * await Effect.runPromise(Effect.scoped(program)) // => { development: "development: SELECT 1", production: "production: SELECT 1" }
  * ```
  *
+ * @stability unstable
  * @category models
  * @since 3.14.0
  */
@@ -150,6 +153,7 @@ export interface LayerMap<in out K, in out I, in out E = never> {
  * await Effect.runPromise(Effect.scoped(program)) // => "development: SELECT * FROM users"
  * ```
  *
+ * @stability unstable
  * @category constructors
  * @since 3.14.0
  */
@@ -214,6 +218,9 @@ export const make: <
  *
  * The record keys become the keys accepted by the returned `LayerMap`, and the
  * record values are the layers built for those keys.
+ * Preloading discovers own enumerable string and symbol keys. Non-enumerable
+ * and inherited entries are ignored during preloading; explicitly requested
+ * entries may be non-enumerable or inherited.
  *
  * **Example** (Creating a layer map from a record)
  *
@@ -256,11 +263,12 @@ export const make: <
  * await Effect.runPromise(Effect.scoped(program)) // => { development: "DEV: SELECT 1", production: "PROD: SELECT 1" }
  * ```
  *
+ * @stability unstable
  * @category constructors
  * @since 3.14.0
  */
 export const fromRecord = <
-  const Layers extends Record<string, Layer.Layer<any, any, any>>,
+  const Layers extends Record<PropertyKey, Layer.Layer<any, any, any>>,
   const Preload extends boolean = false
 >(
   layers: Layers,
@@ -283,7 +291,7 @@ export const fromRecord = <
 > =>
   make((key: keyof Layers) => layers[key], {
     ...options,
-    preloadKeys: options?.preload ? Object.keys(layers) : undefined
+    preloadKeys: options?.preload ? InternalRecord.ownEnumerableKeys(layers) as Array<keyof Layers> : undefined
   }) as any
 
 /**
@@ -302,6 +310,7 @@ export const fromRecord = <
  *
  * @see {@link Service} for creating concrete `LayerMap` service classes
  *
+ * @stability unstable
  * @category services
  * @since 3.14.0
  */
@@ -361,8 +370,14 @@ export interface TagClass<
 }
 
 /**
- * Create a `LayerMap` service that provides a dynamic set of resources based on
+ * Creates a `LayerMap` service that provides a dynamic set of resources based on
  * a key.
+ *
+ * **Details**
+ *
+ * With the `layers` option, preloading uses own enumerable string and symbol
+ * keys from that record. Non-enumerable and inherited entries are ignored
+ * during preloading; explicitly requested entries may be non-enumerable or inherited.
  *
  * **Example** (Defining a layer map service)
  *
@@ -402,6 +417,7 @@ export interface TagClass<
  * await Effect.runPromise(program) // => "Hello, John!"
  * ```
  *
+ * @stability unstable
  * @category services
  * @since 3.14.0
  */
@@ -422,7 +438,7 @@ export const Service = <Self>() =>
         | undefined
     }, Options>
     | NoExcessProperties<{
-      readonly layers: Record<string, Layer.Layer<any, any, any>>
+      readonly layers: Record<PropertyKey, Layer.Layer<any, any, any>>
       readonly dependencies?: ReadonlyArray<Layer.Layer<any, any, any>> | undefined
       readonly idleTimeToLive?: IdleTimeToLiveInput<any> | undefined
       /**
@@ -488,6 +504,7 @@ export const Service = <Self>() =>
 /**
  * Type helpers for values created with `LayerMap.Service`.
  *
+ * @stability unstable
  * @since 3.14.0
  */
 export declare namespace Service {

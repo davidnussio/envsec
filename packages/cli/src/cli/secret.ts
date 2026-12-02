@@ -14,7 +14,7 @@ import {
 import { Console, Effect, Option } from "effect";
 import { Argument as Args, Command, Flag as Options } from "effect/cli";
 
-import { optionalContext } from "./root.js";
+import { requireContext } from "./root.js";
 
 const keyArg = Args.String("key").pipe(Args.optional);
 
@@ -56,6 +56,13 @@ const allCharsOption = Options.Boolean("all-chars").pipe(
   Options.withAlias("A"),
   Options.withDescription(
     "Use 93 printable ASCII characters (all except space and backslash)"
+  ),
+  Options.withDefault(false)
+);
+
+const showOption = Options.Boolean("show").pipe(
+  Options.withDescription(
+    "Also print the generated value when it is stored (it stays in the terminal scrollback)"
   ),
   Options.withDefault(false)
 );
@@ -130,8 +137,9 @@ export const secretCommand = Command.make(
     alphanumeric: alphanumericOption,
     special: specialOption,
     allChars: allCharsOption,
+    show: showOption,
   },
-  ({ key, length, prefix, expires, alphanumeric, special, allChars }) =>
+  ({ key, length, prefix, expires, alphanumeric, special, allChars, show }) =>
     Effect.gen(function* secretHandler() {
       if (length < 1 || length > 4096) {
         return yield* new EmptyValueError({
@@ -145,24 +153,22 @@ export const secretCommand = Command.make(
       const value = Option.isSome(prefix) ? `${prefix.value}${raw}` : raw;
       const charsetLabel = resolveCharsetLabel(special, allChars);
 
-      const ctx = yield* optionalContext;
-      const hasKey = Option.isSome(key);
-      const hasCtx = Option.isSome(ctx);
-
-      // Standalone mode: no context or no key — just print the value
-      if (!(hasCtx && hasKey)) {
+      // Standalone mode: no key — just print the value
+      if (Option.isNone(key)) {
         yield* Console.log(value);
         return;
       }
 
-      // Store mode: both context and key provided
+      // Store mode: a key needs a context, or the value would be printed
+      // and silently never stored.
+      const ctx = yield* requireContext;
       let expiresAt: string | null = null;
       if (Option.isSome(expires)) {
         const duration = yield* parseDuration(expires.value);
         expiresAt = expiresAtFromNow(duration);
       }
 
-      yield* SecretStore.set(ctx.value, key.value, value, expiresAt);
+      yield* SecretStore.set(ctx, key.value, value, expiresAt);
 
       yield* Console.log(
         `${icons.dice} Generated ${bold(String(length))}-char secret ${dim(`(${charsetLabel})`)}`
@@ -173,13 +179,16 @@ export const secretCommand = Command.make(
         );
       }
       yield* Console.log(
-        `${icons.success} Secret ${bold(`"${key.value}"`)} stored in context ${bold(`"${ctx.value}"`)}`
+        `${icons.success} Secret ${bold(`"${key.value}"`)} stored in context ${bold(`"${ctx}"`)}`
       );
       if (expiresAt) {
         yield* Console.log(
           `  ${icons.clock} ${label("expires", formatLocalDateTime(expiresAt))}`
         );
       }
-      yield* Console.log(`  ${icons.key} ${value}`);
+      // Hidden by default: read it back with `envsec get` when needed.
+      if (show) {
+        yield* Console.log(`  ${icons.key} ${value}`);
+      }
     })
 ).pipe(Command.withDescription("Generate a random secret and store it"));

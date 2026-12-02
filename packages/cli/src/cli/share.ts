@@ -3,13 +3,15 @@ import { execFileSync } from "node:child_process";
 import {
   FileAccessError,
   GPGEncryptionError,
-  SecretStore,
   stderrUi,
+  toEnvName,
   writePrivateFile,
 } from "@envsec/core";
 import { Console, Effect, Option } from "effect";
 import { Command, Flag as Options } from "effect/cli";
 
+import { formatDotenvLine } from "../dotenv.js";
+import { readContextSecrets, requireUniqueEnvNames } from "./inject-secrets.js";
 import { isJsonOutput, requireContext } from "./root.js";
 
 const encryptToOption = Options.String("encrypt-to").pipe(
@@ -61,43 +63,13 @@ export const shareCommand = Command.make(
     Effect.gen(function* shareHandler() {
       const ctx = yield* requireContext;
       const jsonOutput = yield* isJsonOutput;
-      const secrets = yield* SecretStore.list(ctx);
+      const { entries, skipped } = yield* readContextSecrets(ctx);
 
-      if (secrets.length === 0) {
+      if (entries.length === 0 && skipped.length === 0) {
         yield* Console.error(
           `${stderrUi.icons.empty} No secrets found for context ${stderrUi.bold(`"${ctx}"`)}`
         );
         return;
-      }
-
-      const results = yield* Effect.forEach(
-        secrets,
-        (item) =>
-          SecretStore.get(ctx, item.key).pipe(
-            Effect.map((value) => ({
-              found: true as const,
-              key: item.key,
-              value: String(value),
-            })),
-            Effect.catchTag("SecretNotFoundError", () =>
-              Effect.succeed({
-                found: false as const,
-                key: item.key,
-                value: "",
-              })
-            )
-          ),
-        { concurrency: 10 }
-      );
-
-      const skipped: string[] = [];
-      const entries: { key: string; value: string }[] = [];
-      for (const result of results) {
-        if (!result.found) {
-          skipped.push(result.key);
-          continue;
-        }
-        entries.push({ key: result.key, value: result.value });
       }
 
       if (skipped.length > 0) {
@@ -106,17 +78,17 @@ export const shareCommand = Command.make(
         );
       }
 
+      // JSON keeps the keys as they are; dotenv names must not collide.
+      if (!jsonOutput) {
+        yield* requireUniqueEnvNames(ctx, [
+          ...entries.map((entry) => entry.key),
+          ...skipped,
+        ]);
+      }
       const plaintext = jsonOutput
         ? JSON.stringify({ context: ctx, secrets: entries }, null, 2)
         : entries
-            .map((e) => {
-              const envKey = e.key.toUpperCase().replaceAll(".", "_");
-              const escaped = e.value
-                .replaceAll("\\", "\\\\")
-                .replaceAll('"', '\\"')
-                .replaceAll("\n", "\\n");
-              return `${envKey}="${escaped}"`;
-            })
+            .map((e) => formatDotenvLine(toEnvName(e.key), e.value))
             .join("\n");
 
       const encrypted = yield* gpgEncrypt(plaintext, encryptTo);

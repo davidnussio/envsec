@@ -1,15 +1,39 @@
 import { MssqlClient, Procedure } from "@effect/sql-mssql"
 import { assert, describe, expect, it } from "@effect/vitest"
-import { Effect, Fiber } from "effect"
+import { Deferred, Effect, Fiber, Schema, Stream } from "effect"
 import * as Reactivity from "effect/reactivity/Reactivity"
+import { Model } from "effect/schema"
+import { SqlClient, SqlModel } from "effect/sql"
+import type * as SqlConnection from "effect/sql/SqlConnection"
+import { SqlError } from "effect/sql/SqlError"
 import * as Statement from "effect/sql/Statement"
+import type { EventEmitter } from "node:events"
 import type * as Tedious from "tedious"
 import { vi } from "vitest"
 
-const state = vi.hoisted(() => ({ cancelCalls: 0, completeRequests: true, type: {} }))
+interface MockConnection extends EventEmitter {
+  config: Tedious.ConnectionConfiguration
+  closed: boolean
+  closedSignal: Deferred.Deferred<void>
+  cancellations: number
+  queries: Array<string>
+  close(): void
+}
+
+const state = vi.hoisted(() => ({
+  cancelCalls: 0,
+  acknowledgeCancel: true,
+  completeRequests: true,
+  type: {},
+  connections: [] as Array<MockConnection>,
+  pendingStarted: undefined as Deferred.Deferred<void> | undefined,
+  errorAfterConnect: false,
+  emissionError: undefined as unknown
+}))
 
 vi.mock("tedious", async (importOriginal) => {
   const original = await importOriginal<typeof Tedious>()
+  const { EventEmitter } = await import("node:events")
 
   class MockRequest {
     readonly listeners: Record<string, (...args: Array<any>) => void> = {}
@@ -26,33 +50,93 @@ vi.mock("tedious", async (importOriginal) => {
     }
   }
 
-  class MockConnection {
-    connect(callback: (cause: unknown) => void) {
-      callback(null)
+  class MockConnection extends EventEmitter {
+    closed = false
+    readonly closedSignal = Deferred.makeUnsafe<void>()
+    pending: MockRequest | undefined
+    cancellations = 0
+    readonly queries: Array<string> = []
+
+    constructor(readonly config: Tedious.ConnectionConfiguration) {
+      super()
+      state.connections.push(this)
     }
-    close() {}
-    on() {}
+
+    connect(callback: (cause: unknown) => void) {
+      // Resume acquisition, then emit in the same driver turn, before a forked
+      // pool listener can run. Do not install a test-only error listener.
+      Fiber.getCurrent()!.currentDispatcher.scheduleTask(() => {
+        callback(null)
+        if (state.errorAfterConnect) {
+          state.errorAfterConnect = false
+          this.closed = true
+          try {
+            this.emit("error", new Error("Connection lost - read ETIMEDOUT"))
+          } catch (error) {
+            state.emissionError = error
+          }
+        }
+      }, 0)
+    }
+
+    close() {
+      if (!this.closed) {
+        this.closed = true
+        // Like tedious, emit end on the next tick, after the request callback.
+        process.nextTick(() => this.emit("end"))
+      }
+      const pending = this.pending
+      this.pending = undefined
+      pending?.callback(new Error("Connection closed before request completed."), 0, [])
+      Effect.runSync(Deferred.succeed(this.closedSignal, undefined))
+    }
+
     cancel() {
       state.cancelCalls++
+      if (this.pending) {
+        this.cancellations++
+        if (state.acknowledgeCancel) {
+          // Like tedious, call the request back once the server acknowledges.
+          const pending = this.pending
+          this.pending = undefined
+          Fiber.getCurrent()!.currentDispatcher.scheduleTask(() => {
+            pending.callback(new Error("Canceled."), 0, [])
+          }, 0)
+        }
+      }
     }
+
     execSql(request: MockRequest) {
-      if (state.completeRequests) {
-        request.callback(null, 0, [])
+      this.queries.push(request.sql)
+      if (this.closed) {
+        request.callback(new Error("Requests can only be made in the LoggedIn state, not the Final state"), 0, [])
+      } else if (request.sql === "SELECT pending" || !state.completeRequests) {
+        this.pending = request
+        if (state.pendingStarted) {
+          Effect.runSync(Deferred.succeed(state.pendingStarted, undefined))
+        }
+      } else {
+        request.callback(null, 1, [[{ metadata: { colName: "value" }, value: 42 }]])
       }
     }
     callProcedure(request: MockRequest) {
+      this.queries.push(request.sql)
       request.listeners.returnValue("answer", 42)
       request.callback(null, 0, [])
     }
+
     beginTransaction(callback: (cause: unknown) => void) {
       callback(null)
     }
+
     commitTransaction(callback: (cause: unknown) => void) {
       callback(null)
     }
+
     saveTransaction(callback: (cause: unknown) => void) {
       callback(null)
     }
+
     rollbackTransaction(callback: (cause: unknown) => void) {
       callback(null)
     }
@@ -105,7 +189,7 @@ describe("mssql", () => {
       )
     }`.compile()
     expect(query).toEqual(
-      `UPDATE people SET name = data.name FROM (values (@1),(@2)) AS data([name])`
+      `UPDATE people SET name = data.name FROM (values (@1),(@2)) AS [data]([name])`
     )
     expect(params).toEqual(["Tim", "John"])
   })
@@ -118,10 +202,44 @@ describe("mssql", () => {
       ).returning("*")
     }`.compile()
     expect(query).toEqual(
-      `UPDATE people SET name = data.name OUTPUT INSERTED.* FROM (values (@1),(@2)) AS data([name])`
+      `UPDATE people SET name = data.name OUTPUT INSERTED.* FROM (values (@1),(@2)) AS [data]([name])`
     )
     expect(params).toEqual(["Tim", "John"])
   })
+
+  it.effect("repository update places OUTPUT before WHERE", () =>
+    Effect.gen(function*() {
+      class User extends Model.Class<User>("User")({ id: Schema.Int, name: Schema.String }) {}
+      const queries: Array<string> = []
+      const execute = (sql: string): Effect.Effect<ReadonlyArray<any>> =>
+        Effect.sync(() => {
+          queries.push(sql)
+          return [{ id: 1, name: "Grace" }]
+        })
+      const connection: SqlConnection.Connection = {
+        execute,
+        executeRaw: execute,
+        executeValues: execute,
+        executeUnprepared: execute,
+        executeValuesUnprepared: execute,
+        executeStream: (sql) => Stream.fromEffect(execute(sql))
+      }
+      const sql = yield* SqlClient.make({
+        driver: "test",
+        acquirer: Effect.succeed(connection),
+        compiler: MssqlClient.makeCompiler(),
+        spanAttributes: []
+      })
+      const repo = yield* SqlModel.makeRepository(User, {
+        tableName: "users",
+        idColumn: "id",
+        spanPrefix: "Users"
+      }).pipe(Effect.provideService(SqlClient.SqlClient, sql))
+
+      yield* repo.update(User.update.make({ id: 1, name: "Grace" }))
+
+      assert.deepStrictEqual(queries, ["update [users] set [name] = @1 OUTPUT INSERTED.* where [id] = @2"])
+    }).pipe(Effect.provide(Reactivity.layer)))
 
   it("update single helper returning", () => {
     const [query, params] = sql`UPDATE people SET ${sql.update({ name: "Tim" }).returning("*")}`
@@ -163,11 +281,28 @@ describe("mssql", () => {
       }`.compile()
 
       assert.deepStrictEqual(result, [
-        `UPDATE people SET name = data.name OUTPUT [INSERTED].[name] FROM (values (@1),(@2)) AS data([name])`,
+        `UPDATE people SET name = data.name OUTPUT [INSERTED].[name] FROM (values (@1),(@2)) AS [data]([name])`,
         ["Rowan", "Mira"]
       ])
     })
   }
+
+  it("insert and updateValues helpers bind returning parameters after row values", () => {
+    const returning = sql`INSERTED.id, ${"audit"} AS source`
+    assert.deepStrictEqual(
+      sql`INSERT INTO ${sql("people")} ${sql.insert({ name: "Ada", age: 36 }).returning(returning)}`.compile(),
+      [`INSERT INTO [people] ([name],[age]) OUTPUT INSERTED.id, @3 AS source VALUES (@1,@2)`, ["Ada", 36, "audit"]]
+    )
+    assert.deepStrictEqual(
+      sql`UPDATE people SET name = data.name ${
+        sql.updateValues([{ name: "Ada" }, { name: "Mira" }], "data").returning(returning)
+      }`.compile(),
+      [
+        `UPDATE people SET name = data.name OUTPUT INSERTED.id, @3 AS source FROM (values (@1),(@2)) AS [data]([name])`,
+        ["Ada", "Mira", "audit"]
+      ]
+    )
+  })
 
   it("array helper", () => {
     const [query, params] = sql`SELECT * FROM ${sql("people")} WHERE id IN ${sql.in([1, 2, "string"])}`.compile()
@@ -228,4 +363,151 @@ describe("mssql", () => {
       Effect.scoped,
       Effect.provide(Reactivity.layer)
     ))
+})
+
+const reset = () => {
+  state.cancelCalls = 0
+  state.acknowledgeCancel = true
+  state.completeRequests = true
+  state.connections = []
+  state.pendingStarted = Deferred.makeUnsafe<void>()
+  state.errorAfterConnect = false
+  state.emissionError = undefined
+}
+
+const makeClient = MssqlClient.make({
+  server: "localhost",
+  minConnections: 0,
+  maxConnections: 1,
+  connectionTTL: "1 hour"
+})
+
+const bounded = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.timeout("2 seconds"))
+
+describe("MssqlClient connection lifecycle", { concurrent: false }, () => {
+  it.effect("passes requestTimeout to Tedious", () =>
+    Effect.gen(function*() {
+      reset()
+      for (
+        const [config, expected] of [
+          [{}, undefined],
+          [{ requestTimeout: "30 seconds" }, 30_000],
+          [{ requestTimeout: 0 }, 0],
+          [{ requestTimeout: "Infinity" }, 0]
+        ] as const
+      ) {
+        yield* MssqlClient.make({ server: "localhost", ...config })
+        assert.strictEqual(state.connections.at(-1)!.config.options?.requestTimeout, expected)
+      }
+    }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)))
+
+  for (const operation of ["withoutTransforms", "call"] as const) {
+    it.live(`${operation} reuses the transaction connection with a single-connection pool`, () =>
+      Effect.gen(function*() {
+        reset()
+        const client = yield* bounded(MssqlClient.make({
+          server: "localhost",
+          minConnections: 0,
+          maxConnections: 1,
+          transformResultNames: (name) => name.toUpperCase()
+        }))
+        const definition = Procedure.outputParam<number>()("answer", state.type as any)(Procedure.make("get_answer"))
+        yield* bounded(client.withTransaction(Effect.gen(function*() {
+          if (operation === "withoutTransforms") {
+            const rows = yield* client.withoutTransforms()`SELECT value`
+            assert.deepStrictEqual(rows, [{ value: 42 }])
+          } else {
+            const result = yield* client.call(Procedure.compile(definition)({}))
+            assert.deepStrictEqual(result, { output: { answer: 42 }, rows: [] })
+          }
+        })))
+      }).pipe(Effect.provide(Reactivity.layer)))
+  }
+
+  it.live("fails stored procedures and untransformed statements from a fiber that outlives its transaction", () =>
+    Effect.gen(function*() {
+      reset()
+      const client = yield* bounded(makeClient)
+      const definition = Procedure.outputParam<number>()("answer", state.type as any)(Procedure.make("get_answer"))
+      const go = yield* Deferred.make<void>()
+      const stale = yield* bounded(client.withTransaction(Effect.forkDetach(Effect.andThen(
+        Deferred.await(go),
+        Effect.all([
+          Effect.flip(client.call(Procedure.compile(definition)({}))),
+          Effect.flip(client.withoutTransforms()`SELECT 'stale'`)
+        ])
+      ))))
+      yield* Deferred.succeed(go, undefined)
+      for (const error of yield* bounded(Fiber.join(stale))) {
+        assert.instanceOf(error, SqlError)
+        assert.strictEqual(error.reason.message, "SqlClient: the transaction has already ended")
+      }
+      const queries = state.connections.flatMap((connection) => connection.queries)
+      assert.isFalse(queries.some((query) => query.includes("get_answer") || query === "SELECT 'stale'"))
+    }).pipe(Effect.provide(Reactivity.layer)))
+
+  it.live("handles a late error after an ended connection is discarded and recovers", () =>
+    Effect.gen(function*() {
+      reset()
+      const client = yield* bounded(makeClient)
+      const connection = state.connections[0]
+
+      // Model a dropped socket: tedious enters its Final state and emits end
+      // before delivering the queued socket error. Wait for pool cleanup, not time.
+      connection.closed = true
+      connection.emit("end")
+      yield* bounded(Deferred.await(connection.closedSignal))
+      assert.doesNotThrow(() =>
+        connection.emit("error", Object.assign(new Error("Connection lost - read ECONNRESET"), { code: "ESOCKET" }))
+      )
+
+      const rows = yield* bounded(client.unsafe("SELECT recovered"))
+      assert.deepStrictEqual(rows, [{ value: 42 }])
+    }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)))
+
+  it.live("replaces a connection that ends without error after query cancellation", () =>
+    Effect.gen(function*() {
+      reset()
+      const client = yield* bounded(makeClient)
+      const connection = state.connections[0]
+      const query = yield* Effect.forkScoped(client.unsafe("SELECT pending"))
+      yield* bounded(Deferred.await(state.pendingStarted!))
+      state.acknowledgeCancel = false
+      const interrupted = yield* Effect.forkScoped(Fiber.interrupt(query))
+      yield* Effect.yieldNow
+      assert.strictEqual(connection.cancellations, 1)
+      assert.isUndefined(interrupted.pollUnsafe())
+
+      // Model tedious' cancel timeout: Final state and end, with no error event.
+      connection.close()
+      yield* bounded(Fiber.join(interrupted))
+      const rows = yield* bounded(client.unsafe("SELECT recovered"))
+      assert.deepStrictEqual(rows, [{ value: 42 }])
+      assert.strictEqual(state.connections.length, 2)
+      assert.isFalse(connection.queries.includes("SELECT recovered"))
+      assert.isTrue(state.connections[1].queries.includes("SELECT recovered"))
+    }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)))
+
+  it.live("handles an error immediately after the connect callback and does not reuse the failed connection", () =>
+    Effect.gen(function*() {
+      reset()
+      const client = yield* bounded(makeClient)
+      const original = state.connections[0]
+      yield* Effect.yieldNow
+
+      // Retire the healthy connection through a normal driver error, then
+      // inject the callback race on the next acquisition of this same pool.
+      state.errorAfterConnect = true
+      original.emit("error", new Error("Connection lost"))
+      yield* bounded(Deferred.await(original.closedSignal))
+      yield* bounded(Effect.result(client.unsafe("SELECT during_race")))
+      assert.isUndefined(state.emissionError, "the driver's error emission must not throw")
+
+      const failed = state.connections[1]
+      assert.isTrue(failed.closed)
+      const rows = yield* bounded(client.unsafe("SELECT recovered"))
+      assert.deepStrictEqual(rows, [{ value: 42 }])
+      assert.isFalse(failed.queries.includes("SELECT recovered"))
+      assert.isTrue(state.connections.slice(2).some((connection) => connection.queries.includes("SELECT recovered")))
+    }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)))
 })

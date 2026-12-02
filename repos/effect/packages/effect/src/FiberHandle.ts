@@ -5,9 +5,13 @@
  * interrupts the previous one unless the operation is configured with
  * `onlyIfMissing`, and closing the owning scope interrupts the current fiber.
  * This module includes constructors for handles and scoped runtimes, helpers
- * for setting, reading, clearing, and running fibers, and operations for joining
- * the current fiber or waiting until the handle is empty.
+ * for setting, reading, clearing, and running fibers, and operations for
+ * waiting for failure, scope closure, or an empty handle.
  *
+ * When the current fiber succeeds or fails, it is removed from the handle.
+ * The handle stays open and can accept another fiber.
+ *
+ * @stability stable
  * @since 2.0.0
  */
 import * as Cause from "./Cause.ts"
@@ -51,6 +55,7 @@ const TypeId = "~effect/FiberHandle"
  * actual // => "hello"
  * ```
  *
+ * @stability stable
  * @category models
  * @since 2.0.0
  */
@@ -60,6 +65,8 @@ export interface FiberHandle<out A = unknown, out E = unknown> extends Pipeable,
   state: {
     readonly _tag: "Open"
     fiber: Fiber.Fiber<A, E> | undefined
+    /** Every fiber the handle still owns: the current one plus replaced fibers that are still interrupting. */
+    readonly fibers: Set<Fiber.Fiber<A, E>>
   } | {
     readonly _tag: "Closed"
   }
@@ -84,6 +91,7 @@ export interface FiberHandle<out A = unknown, out E = unknown> extends Pipeable,
  * actual // => [true, false]
  * ```
  *
+ * @stability stable
  * @category guards
  * @since 2.0.0
  */
@@ -102,7 +110,7 @@ const Proto = {
 
 const makeUnsafe = <A = unknown, E = unknown>(): FiberHandle<A, E> => {
   const self = Object.create(Proto)
-  self.state = { _tag: "Open", fiber: undefined }
+  self.state = { _tag: "Open", fiber: undefined, fibers: new Set() }
   self.deferred = Deferred.makeUnsafe()
   return self
 }
@@ -140,6 +148,7 @@ const makeUnsafe = <A = unknown, E = unknown>(): FiberHandle<A, E> => {
  * actual // => true
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
@@ -150,12 +159,7 @@ export const make = <A = unknown, E = unknown>(): Effect.Effect<FiberHandle<A, E
       const state = handle.state
       if (state._tag === "Closed") return Effect.void
       handle.state = { _tag: "Closed" }
-      return state.fiber ?
-        Deferred.into(
-          Effect.asVoid(Fiber.interruptAs(state.fiber, internalFiberId)),
-          handle.deferred
-        ) :
-        Deferred.done(handle.deferred, Exit.void)
+      return Deferred.into(Fiber.interruptAllAs(state.fibers, internalFiberId), handle.deferred)
     }
   )
 
@@ -167,6 +171,7 @@ export const make = <A = unknown, E = unknown>(): Effect.Effect<FiberHandle<A, E
  * Each call returns the forked fiber, stores it in the handle, and interrupts
  * the previous fiber unless `onlyIfMissing` is set. The managed fiber is
  * interrupted when the handle's scope closes.
+ * The returned function starts fibers like `Effect.runForkWith`.
  *
  * **Example** (Running effects with a fiber handle)
  *
@@ -190,6 +195,7 @@ export const make = <A = unknown, E = unknown>(): Effect.Effect<FiberHandle<A, E
  * actual // => [Exit.failCause(Cause.interrupt(-1)), Exit.succeed("second")]
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
@@ -227,6 +233,7 @@ export const makeRuntime = <R, E = unknown, A = unknown>(): Effect.Effect<
  * Each call stores the fiber in the handle and interrupts the previous fiber
  * unless `onlyIfMissing` is set. The returned Promise resolves with the
  * effect's success value or rejects with the squashed failure cause.
+ * The returned function starts fibers like `Effect.runForkWith`.
  *
  * **Example** (Running effects as promises)
  *
@@ -245,6 +252,7 @@ export const makeRuntime = <R, E = unknown, A = unknown>(): Effect.Effect<
  * actual // => "hello"
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 3.13.0
  */
@@ -301,6 +309,7 @@ const isInternalInterruption = Filter.toPredicate(Filter.compose(
  * actual // => "hello"
  * ```
  *
+ * @stability stable
  * @category combinators
  * @since 4.0.0
  */
@@ -331,21 +340,28 @@ export const setUnsafe: {
   if (self.state._tag === "Closed") {
     fiber.interruptUnsafe(internalFiberId)
     return
-  } else if (self.state.fiber !== undefined) {
-    if (self.state.fiber === fiber) {
+  }
+
+  const previous = self.state.fiber
+  if (previous !== undefined) {
+    if (previous === fiber) {
       return
     } else if (options?.onlyIfMissing === true) {
       fiber.interruptUnsafe(internalFiberId)
       return
     }
-    self.state.fiber.interruptUnsafe(internalFiberId)
-    self.state.fiber = undefined
   }
 
+  // Install the replacement before interruption can re-enter the handle through a finalizer.
   self.state.fiber = fiber
+  self.state.fibers.add(fiber)
+  previous?.interruptUnsafe(internalFiberId)
   fiber.addObserver((exit) => {
-    if (self.state._tag === "Open" && fiber === self.state.fiber) {
-      self.state.fiber = undefined
+    if (self.state._tag === "Open") {
+      self.state.fibers.delete(fiber)
+      if (fiber === self.state.fiber) {
+        self.state.fiber = undefined
+      }
     }
     if (
       Exit.isFailure(exit) &&
@@ -369,6 +385,9 @@ export const setUnsafe: {
  * fiber already exists in the `FiberHandle`, it will be interrupted unless
  * `options.onlyIfMissing` is set.
  *
+ * Set `propagateInterruption: true` to report external interruptions to
+ * {@link join}.
+ *
  * **Example** (Setting a fiber safely)
  *
  * ```ts import.meta.vitest
@@ -389,6 +408,7 @@ export const setUnsafe: {
  * actual // => "hello"
  * ```
  *
+ * @stability stable
  * @category combinators
  * @since 2.0.0
  */
@@ -452,6 +472,7 @@ export const set: {
  * actual // => [Option.none(), Option.some(true)]
  * ```
  *
+ * @stability stable
  * @category combinators
  * @since 4.0.0
  */
@@ -482,6 +503,7 @@ export function getUnsafe<A, E>(self: FiberHandle<A, E>): Option.Option<Fiber.Fi
  * actual // => Option.some(true)
  * ```
  *
+ * @stability stable
  * @category combinators
  * @since 2.0.0
  */
@@ -515,6 +537,7 @@ export function get<A, E>(self: FiberHandle<A, E>): Effect.Effect<Option.Option<
  * actual // => Option.none()
  * ```
  *
+ * @stability stable
  * @category combinators
  * @since 2.0.0
  */
@@ -552,8 +575,26 @@ const constInterruptedFiber = (function() {
  * The handle manages only one fiber: running a new effect interrupts the
  * previous fiber unless `onlyIfMissing` is set. When the managed fiber
  * completes, it is removed from the handle.
- * Set `startImmediately: false` to defer startup. By default, the effect starts
- * immediately.
+ *
+ * The new fiber starts interruptible, even when the caller is uninterruptible.
+ * By default, it runs synchronously until it suspends, yields, or completes
+ * before `run` returns. Set `startImmediately: false` to defer startup as in
+ * `Effect.forkChild`.
+ *
+ * The handle owns the fiber, not the caller: it can outlive the caller's
+ * completion or interruption. Forking and registration are interruption-safe,
+ * so caller interruption cannot leave the fiber untracked. Closing the owning
+ * scope from another fiber interrupts managed fibers and awaits their finalizers.
+ *
+ * Set `propagateInterruption: true` to report external interruptions to
+ * {@link join}.
+ *
+ * **Gotchas**
+ *
+ * Uninterruptible work can delay scope closure.
+ *
+ * Replacement requests interruption of the previous fiber without waiting
+ * for its cleanup.
  *
  * **Example** (Running an effect in a fiber handle)
  *
@@ -577,6 +618,7 @@ const constInterruptedFiber = (function() {
  * actual // => ["hello", "world"]
  * ```
  *
+ * @stability stable
  * @category combinators
  * @since 2.0.0
  */
@@ -641,6 +683,7 @@ const runImpl = <A, E, R, XE extends E, XA extends A>(
  *
  * Each call returns the forked fiber, stores it in the handle, and interrupts
  * the previous fiber unless `onlyIfMissing` is set.
+ * The returned function starts fibers like `Effect.runForkWith`.
  *
  * **Example** (Capturing a runtime for fiber handles)
  *
@@ -672,6 +715,7 @@ const runImpl = <A, E, R, XE extends E, XA extends A>(
  * actual // => 0
  * ```
  *
+ * @stability stable
  * @category combinators
  * @since 2.0.0
  */
@@ -728,6 +772,7 @@ export const runtime: <A, E>(
  * Each call stores the forked fiber in the handle and interrupts the previous
  * fiber unless `onlyIfMissing` is set. The Promise resolves with the effect's
  * success value or rejects with the squashed failure cause.
+ * The returned function starts fibers like `Effect.runForkWith`.
  *
  * **Example** (Capturing a runtime for promises)
  *
@@ -747,6 +792,7 @@ export const runtime: <A, E>(
  * actual // => "hello"
  * ```
  *
+ * @stability stable
  * @category combinators
  * @since 3.13.0
  */
@@ -796,10 +842,14 @@ export const runtimePromise = <A, E>(self: FiberHandle<A, E>): <R = never>() => 
  *
  * **Details**
  *
- * The returned Effect fails with the first managed fiber failure that is not
- * ignored by the handle's interruption rules. Normal successful completion of
- * a managed fiber only removes it from the handle; use `awaitEmpty` to wait
- * for the current fiber to finish.
+ * Fails with the first recorded fiber failure. A successful fiber is removed
+ * without completing `join`; use {@link awaitEmpty} to wait for an empty
+ * handle.
+ *
+ * By default, failures caused only by interruption are ignored. If the fiber
+ * was registered with `propagateInterruption: true`, its interruption is
+ * recorded unless the handle itself interrupted it, as on scope closure,
+ * `clear`, or replacement.
  *
  * **Example** (Propagating fiber failures)
  *
@@ -818,6 +868,7 @@ export const runtimePromise = <A, E>(self: FiberHandle<A, E>): <R = never>() => 
  * actual // => Exit.fail("error")
  * ```
  *
+ * @stability stable
  * @category combinators
  * @since 2.0.0
  */
@@ -847,6 +898,7 @@ export const join = <A, E>(self: FiberHandle<A, E>): Effect.Effect<void, E> =>
  * actual // => Option.none()
  * ```
  *
+ * @stability stable
  * @category combinators
  * @since 3.13.0
  */

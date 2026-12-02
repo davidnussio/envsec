@@ -143,10 +143,10 @@ _envsec_completions() {
                 opts="-s -u -h --shell --unset --help"
                 ;;
             env-file)
-                opts="-o -h --output --help"
+                opts="-o -h --output --format --help"
                 ;;
             load)
-                opts="-i -f -b -h --input --force --batch --help"
+                opts="-i -f -h --input --format --force --help"
                 ;;
             rescue)
                 opts="-i -f -h --import --force --remove-plaintext --no-gitignore --depth --help"
@@ -170,7 +170,7 @@ _envsec_completions() {
                 opts="-t -f -y -h --to --force --yes --all --help"
                 ;;
             secret)
-                opts="-l -p -e -a -s -A -h --length --prefix --expires --alphanumeric --special --all-chars --help"
+                opts="-l -p -e -a -s -A -h --length --prefix --expires --alphanumeric --special --all-chars --show --help"
                 ;;
             shell)
                 opts="-s -q -h --shell --no-inherit --quiet --help"

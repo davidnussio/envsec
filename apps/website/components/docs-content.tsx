@@ -511,12 +511,17 @@ envsec -c myapp.prod cmd run deploy`}
 
     <Section id="env-file">
       <H2>envsec env-file</H2>
-      <P>Export secrets to a .env file.</P>
+      <P>Export secrets to a .env or JSON file.</P>
       <OptionsList
         options={[
           {
-            description: "Output file path (default: .env)",
+            description:
+              "Output file path (default: .env, or secrets.json with --format json)",
             name: "--output, -o",
+          },
+          {
+            description: "dotenv (default) or json",
+            name: "--format",
           },
         ]}
       />
@@ -525,8 +530,17 @@ envsec -c myapp.prod cmd run deploy`}
 envsec -c myapp.dev env-file
 
 # Custom output path
-envsec -c myapp.dev env-file --output .env.local`}
+envsec -c myapp.dev env-file --output .env.local
+
+# JSON with the keys as stored: load reads it back exactly
+envsec -c myapp.dev env-file --format json
+envsec -c other.ctx load --input secrets.json`}
       />
+      <P>
+        Dotenv names follow the rule described under <Mono>envsec env</Mono>,
+        which does not round-trip (<Mono>API_KEY</Mono> is loaded back as{" "}
+        <Mono>api.key</Mono>). JSON keeps every key as it is.
+      </P>
     </Section>
 
     <Section id="env">
@@ -559,8 +573,14 @@ envsec -c myapp.dev env --shell powershell
 eval "$(envsec -c myapp.dev env --unset)"`}
       />
       <P>
-        Keys are converted to UPPER_SNAKE_CASE (e.g. <Mono>api.token</Mono> →{" "}
-        <Mono>API_TOKEN</Mono>).
+        Keys become variable names a shell accepts: uppercase, with dots and
+        hyphens turned into underscores and a <Mono>_</Mono> in front of a
+        leading digit (<Mono>api.token</Mono> → <Mono>API_TOKEN</Mono>,{" "}
+        <Mono>api-key</Mono> → <Mono>API_KEY</Mono>, <Mono>1pw.token</Mono> →{" "}
+        <Mono>_1PW_TOKEN</Mono>). If two keys of the context end up with the
+        same name, the command fails and names them. The same rule applies to{" "}
+        <Mono>env-file</Mono>, <Mono>shell</Mono>, <Mono>run --inject</Mono> and{" "}
+        <Mono>share</Mono>.
       </P>
     </Section>
 
@@ -618,21 +638,22 @@ envsec -c myapp.dev shell --quiet`}
 
     <Section id="load">
       <H2>envsec load</H2>
-      <P>Import secrets from a .env file into a context.</P>
+      <P>Import secrets from a .env or JSON file into a context.</P>
       <OptionsList
         options={[
           {
-            description: "Input .env file path (default: .env)",
+            description:
+              "Input file path, or - to read from stdin (default: .env)",
             name: "--input, -i",
+          },
+          {
+            description:
+              "auto (default: JSON when the content starts with {), dotenv or json",
+            name: "--format",
           },
           {
             description: "Overwrite existing secrets without prompting",
             name: "--force, -f",
-          },
-          {
-            description:
-              "Batch mode: defer database persistence until all secrets are imported",
-            name: "--batch, -b",
           },
         ]}
       />
@@ -644,8 +665,20 @@ envsec -c myapp.dev load
 envsec -c myapp.dev load --input .env.local
 
 # Overwrite existing secrets
-envsec -c myapp.dev load --force`}
+envsec -c myapp.dev load --force
+
+# JSON: { "api.token": "abc123", "db": { "password": "s3cret" } }
+envsec -c myapp.dev load --input secrets.json
+
+# From stdin
+vault kv get -format=json -field=data secret/myapp | envsec -c myapp.dev load --input -`}
       />
+      <P>
+        Dotenv names are converted to dotted lowercase (<Mono>API_TOKEN</Mono>{" "}
+        becomes <Mono>api.token</Mono>). JSON keys are used as written, and
+        nested objects are flattened with dots. Every key is checked before
+        anything is written.
+      </P>
     </Section>
 
     <Section id="rescue">
@@ -756,13 +789,10 @@ envsec -c myapp.dev share --encrypt-to [email] -o secrets.enc
 envsec -c myapp.dev --json share --encrypt-to [email] -o secrets.enc`}
       />
       <P>
-        The recipient decrypts with <Mono>gpg --decrypt secrets.enc</Mono>.{" "}
-        <Mono>load</Mono> reads a file path, not stdin, so a plain pipe does not
-        work: to import the default <Mono>.env</Mono> payload, decrypt it to a
-        file and pass it to <Mono>envsec load --input</Mono>, or on macOS and
-        Linux use process substitution:{" "}
+        The recipient decrypts with <Mono>gpg --decrypt secrets.enc</Mono>. To
+        import the payload (either format), pipe it to <Mono>load</Mono>:{" "}
         <Mono>
-          {"envsec -c myapp.dev load --input <(gpg --decrypt secrets.enc)"}
+          gpg --decrypt secrets.enc | envsec -c myapp.dev load --input -
         </Mono>
       </P>
     </Section>
@@ -801,10 +831,9 @@ envsec -c myapp.dev audit --json`}
     <Section id="secret">
       <H2>envsec secret</H2>
       <P>
-        Generate a cryptographically secure random secret. When both a context
-        and key name are provided, the value is stored in the credential store.
-        Without either, it works as a standalone password generator that prints
-        the raw value to stdout.
+        Generate a cryptographically secure random secret. With a key name, the
+        value is stored in the context. Without a key, it works as a standalone
+        password generator that prints the raw value to stdout.
       </P>
       <OptionsList
         options={[
@@ -841,6 +870,10 @@ envsec -c myapp.dev audit --json`}
               "Use 93 printable ASCII characters: letters, digits and all punctuation except backslash (no space)",
             name: "--all-chars, -A",
           },
+          {
+            description: "Also print the generated value when it is stored",
+            name: "--show",
+          },
         ]}
       />
       <TerminalBlock
@@ -864,11 +897,11 @@ envsec secret --length 32
 envsec secret --special --length 64 --prefix "pk_"`}
       />
       <P>
-        When both context and key are present, the value is stored and printed.
-        If either one is missing, nothing is stored: the raw value goes to
-        stdout with no warning — perfect for piping to <Mono>pbcopy</Mono>,{" "}
-        <Mono>xclip</Mono>, or any other tool, but check that you passed both
-        when you meant to store it.
+        With a key, the value is stored and not printed: read it back with{" "}
+        <Mono>envsec get</Mono>, or pass <Mono>--show</Mono> to print it once. A
+        key without a context is an error. Without a key nothing is stored: the
+        raw value goes to stdout, ready for <Mono>pbcopy</Mono>,{" "}
+        <Mono>xclip</Mono> or a pipe.
       </P>
     </Section>
 

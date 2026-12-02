@@ -1,5 +1,55 @@
 # @envsec/core
 
+## 1.2.0
+
+### Minor Changes
+
+- be3c8c3: `envsec load` imports JSON and reads from stdin:
+
+  - `load --input secrets.json` imports an object like `{ "api.token": "abc", "db": { "password": "x" } }`. Keys are used as written, nested objects are flattened with dots (`db.password`), numbers and booleans are stored as text. The payload of `share --json` is accepted too.
+  - `load --input -` reads from stdin, so `gpg --decrypt secrets.enc | envsec -c myapp.dev load --input -` works. The format is detected from the content; `--format dotenv|json` forces it.
+  - `load` checks every key before writing: an invalid name stops the import with nothing stored, and the error names the variable and its line.
+
+  Fixes:
+
+  - `copy --to` and `move --to` validate the target context. An invalid name used to be stored and could not be passed to `-c` again.
+  - `delete <key>` fails when the key does not exist instead of reporting a removal.
+  - `run --save` refreshes the completion cache, so `cmd run <Tab>` lists the new command right away.
+  - `secret <key>` without a context fails instead of printing a value that was never stored.
+
+  Changes:
+
+  - `secret <key>` no longer prints the generated value when it stores it. Pass `--show` to print it, or read it with `envsec get`.
+  - `load` always writes the import as one batch. `--batch` is still accepted and does nothing.
+
+  Environment variable names:
+
+  - Keys now always export under a name a shell accepts: besides dots, hyphens become underscores and a leading digit gets a `_` prefix (`api-key` → `API_KEY`, `1pw.token` → `_1PW_TOKEN`). `eval "$(envsec env)"` used to fail on such keys. The same names are used by `env`, `env-file`, `shell`, `run --inject`, `share`, the TUI export and the SDK's `injectEnv`. A `.env` written by `env-file` that held `API-KEY=…` now holds `API_KEY=…`.
+  - When two keys of a context map to the same name (`api-key` and `api.key`, or `api_key` and `api.key`), the CLI commands above and the TUI export fail and name the keys. One value used to replace the other silently.
+  - `env-file --format json` writes `{ "key": "value" }` with the keys as stored (default output `secrets.json`), so `load` reads it back exactly.
+  - `@envsec/core` exports `toEnvName` and `findEnvNameCollisions`.
+
+### Patch Changes
+
+- 1feb7d2: Fixes for `doctor`, shell completions, durations and colour:
+
+  - `envsec doctor` no longer hangs on Linux: the keychain probe writes its value to `secret-tool store`, closes stdin, reads it back and clears it. The Windows check looks for PowerShell's `Add-Type` (P/Invoke) instead of `cmdkey`.
+  - zsh: `envsec -c ctx get <Tab>` completes the keys of `ctx` again; `--context=ctx` and `--db=path` are understood.
+  - bash: `cmd run <Tab>` and `cmd delete <Tab>` complete saved commands, `--context=ctx` works, and completion is registered on macOS's bash 3.2 (without `-o nosort`).
+  - fish: `cmd delete <Tab>` no longer mixes secret keys into saved command names.
+  - Completions use the database given with `--db`, the completion cache is refreshed after `envsec tui`, and the scripts no longer register an `esec` command.
+  - `--expires` and `--within` reject durations above 1000y instead of crashing with `RangeError: Invalid time value`.
+  - `FORCE_COLOR=0` and `FORCE_COLOR=false` turn colour off instead of on, and warnings and errors on stderr are coloured only when stderr is a terminal.
+
+- 045c637: Security fixes:
+
+  - The standalone binaries (Homebrew, GitHub releases) no longer read `.env` and `bunfig.toml` from the current directory. A `.env` leaked plaintext values into `run` children even without `--inject`, and a `bunfig.toml` `preload` ran arbitrary code inside envsec, e.g. when running it in a freshly cloned repository.
+  - `add`, `load`, `copy`, `move`, `rename` and `rescue` refuse a key that would share a keychain item with a secret in another context (context `a` + key `b.c` and context `a.b` + key `c`), instead of silently overwriting it. Deleting one of two secrets that already collide no longer destroys the other's value.
+  - On Windows, `run` and `cmd run` keep `& | < >` inside `{key}` placeholder values literal instead of letting `cmd.exe` run them as extra commands.
+  - `env-file`, `share -o` and the TUI export create files readable only by you (0600) instead of with the default umask, and tighten an existing file they overwrite.
+  - `envsec env` no longer doubles backslashes in values for bash and zsh, and escapes PowerShell's typographic single quotes.
+  - A custom `--db` / `ENVSEC_DB` no longer changes the permissions of an existing parent directory (such as the current directory or a shared folder) to 0700.
+
 ## 1.1.2
 
 Released as 1.1.2 to stay aligned with `envsec` 1.1.2 (`envsec@1.1.0` / `1.1.1` cannot be published on npm). Nothing was published as 1.1.0.

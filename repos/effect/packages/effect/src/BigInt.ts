@@ -3,9 +3,10 @@
  *
  * This module exposes the native `BigInt` constructor together with helpers for
  * checking, arithmetic, comparison, range checks, safe parsing and conversions
- * that return `Option`, integer square roots, aggregation, ordering,
+ * that return `Option`, integer square and n-th roots, aggregation, ordering,
  * equivalence, reducers, and combiners.
  *
+ * @stability stable
  * @since 2.0.0
  */
 
@@ -43,6 +44,7 @@ import * as Reducer from "./Reducer.ts"
  * BigInt.BigInt("456") // => 456n
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 4.0.0
  */
@@ -51,6 +53,7 @@ export const BigInt = globalThis.BigInt
 const bigint0 = BigInt(0)
 const bigint1 = BigInt(1)
 const bigint2 = BigInt(2)
+const MANTISSA_BITS = 53
 
 /**
  * Checks whether a value is a `bigint`.
@@ -68,6 +71,7 @@ const bigint2 = BigInt(2)
  * BigInt.isBigInt(1) // => false
  * ```
  *
+ * @stability stable
  * @category guards
  * @since 2.0.0
  */
@@ -91,6 +95,7 @@ export const isBigInt: (u: unknown) => u is bigint = predicate.isBigInt
  *
  * @see {@link sumAll} for summing an iterable of `bigint` values
  *
+ * @stability stable
  * @category math
  * @since 2.0.0
  */
@@ -116,6 +121,7 @@ export const sum: {
  *
  * @see {@link multiplyAll} for multiplying an iterable of `bigint` values
  *
+ * @stability stable
  * @category math
  * @since 2.0.0
  */
@@ -139,6 +145,7 @@ export const multiply: {
  * BigInt.subtract(2n, 3n) // => -1n
  * ```
  *
+ * @stability stable
  * @category math
  * @since 2.0.0
  */
@@ -172,6 +179,7 @@ export const subtract: {
  * @see {@link divideUnsafe} for division that throws when the divisor is `0n`
  * @see {@link remainder} for the JavaScript remainder operation
  *
+ * @stability stable
  * @category math
  * @since 2.0.0
  */
@@ -211,6 +219,7 @@ export const divide: {
  *
  * @see {@link divide} for division that returns `Option.none` when the divisor is `0n`
  *
+ * @stability stable
  * @category math
  * @since 4.0.0
  */
@@ -234,6 +243,7 @@ export const divideUnsafe: {
  * BigInt.increment(2n) // => 3n
  * ```
  *
+ * @stability stable
  * @category math
  * @since 2.0.0
  */
@@ -254,6 +264,7 @@ export const increment = (n: bigint): bigint => n + bigint1
  * BigInt.decrement(3n) // => 2n
  * ```
  *
+ * @stability stable
  * @category math
  * @since 2.0.0
  */
@@ -281,6 +292,7 @@ export const decrement = (n: bigint): bigint => n - bigint1
  * BigInt.Order(a, c) // => 0
  * ```
  *
+ * @stability stable
  * @category instances
  * @since 2.0.0
  */
@@ -303,6 +315,7 @@ export const Order: order.Order<bigint> = order.BigInt
  * BigInt.Equivalence(1n, 2n) // => false
  * ```
  *
+ * @stability stable
  * @category instances
  * @since 2.0.0
  */
@@ -325,6 +338,7 @@ export const Equivalence: Equ.Equivalence<bigint> = Equ.BigInt
  * BigInt.isLessThan(4n, 3n) // => false
  * ```
  *
+ * @stability stable
  * @category predicates
  * @since 4.0.0
  */
@@ -350,6 +364,7 @@ export const isLessThan: {
  * BigInt.isLessThanOrEqualTo(4n, 3n) // => false
  * ```
  *
+ * @stability stable
  * @category predicates
  * @since 4.0.0
  */
@@ -375,6 +390,7 @@ export const isLessThanOrEqualTo: {
  * BigInt.isGreaterThan(4n, 3n) // => true
  * ```
  *
+ * @stability stable
  * @category predicates
  * @since 4.0.0
  */
@@ -400,6 +416,7 @@ export const isGreaterThan: {
  * BigInt.isGreaterThanOrEqualTo(4n, 3n) // => true
  * ```
  *
+ * @stability stable
  * @category predicates
  * @since 4.0.0
  */
@@ -429,6 +446,7 @@ export const isGreaterThanOrEqualTo: {
  *
  * @see {@link clamp} for forcing a `bigint` into an inclusive range
  *
+ * @stability stable
  * @category predicates
  * @since 2.0.0
  */
@@ -470,6 +488,7 @@ export const between: {
  *
  * @see {@link between} for checking whether a `bigint` is already inside a range
  *
+ * @stability stable
  * @category math
  * @since 2.0.0
  */
@@ -501,6 +520,7 @@ export const clamp: {
  *
  * @see {@link max} for selecting the larger value
  *
+ * @stability stable
  * @category math
  * @since 2.0.0
  */
@@ -526,6 +546,7 @@ export const min: {
  *
  * @see {@link min} for selecting the smaller value
  *
+ * @stability stable
  * @category math
  * @since 2.0.0
  */
@@ -551,6 +572,7 @@ export const max: {
  * BigInt.sign(5n) // => 1
  * ```
  *
+ * @stability stable
  * @category math
  * @since 2.0.0
  */
@@ -573,6 +595,7 @@ export const sign = (n: bigint): Ordering => order.BigInt(n, bigint0)
  * BigInt.abs(5n) // => 5n
  * ```
  *
+ * @stability stable
  * @category math
  * @since 2.0.0
  */
@@ -597,6 +620,7 @@ export const abs = (n: bigint): bigint => (n < bigint0 ? -n : n)
  *
  * @see {@link lcm} for computing the least common multiple
  *
+ * @stability stable
  * @category math
  * @since 2.0.0
  */
@@ -631,6 +655,7 @@ export const gcd: {
  *
  * @see {@link gcd} for computing the greatest common divisor
  *
+ * @stability stable
  * @category math
  * @since 2.0.0
  */
@@ -672,7 +697,9 @@ export const lcm: {
  * ```
  *
  * @see {@link sqrt} for returning `Option.none` when the input is negative
+ * @see {@link nthRootUnsafe} for roots of any degree
  *
+ * @stability stable
  * @category math
  * @since 4.0.0
  */
@@ -680,14 +707,7 @@ export const sqrtUnsafe = (n: bigint): bigint => {
   if (n < bigint0) {
     throw new RangeError("Cannot take the square root of a negative number")
   }
-  if (n < bigint2) {
-    return n
-  }
-  let x = n / bigint2
-  while (x * x > n) {
-    x = ((n / x) + x) / bigint2
-  }
-  return x
+  return rootFloor(n, 2)
 }
 
 /**
@@ -716,12 +736,130 @@ export const sqrtUnsafe = (n: bigint): bigint => {
  * ```
  *
  * @see {@link sqrtUnsafe} for square root computation that throws on negative input
+ * @see {@link nthRoot} for roots of any degree
  *
+ * @stability stable
  * @category math
  * @since 2.0.0
  */
 export const sqrt = (n: bigint): Option.Option<bigint> =>
   isGreaterThanOrEqualTo(n, bigint0) ? Option.some(sqrtUnsafe(n)) : Option.none()
+
+// `self` must be non-negative and `degree` a positive integer. Newton's method on whole numbers, started from a
+// floating-point estimate that is rounded up because a start below the root overshoots it. The first step lands at
+// or above the floor from any positive start, and later steps decrease to the floor (Brent and Zimmermann, Modern
+// Computer Arithmetic, §1.5.2, Algorithm 1.14).
+const rootFloor = (self: bigint, degree: number): bigint => {
+  if (self < bigint2 || degree === 1) {
+    return self
+  }
+  const bits = self.toString(2).length
+  // self < 2 ** bits <= 2 ** degree
+  if (degree >= bits) {
+    return bigint1
+  }
+  const k = BigInt(degree)
+  const k1 = k - bigint1
+  const step = (x: bigint): bigint => (k1 * x + self / x ** k1) / k
+  const shift = Math.max(bits - MANTISSA_BITS, 0)
+  const exponent = (shift + Math.log2(Number(self >> BigInt(shift)))) / degree
+  const scale = Math.max(Math.floor(exponent) - (MANTISSA_BITS - 1), 0)
+  let x = step(BigInt(Math.ceil(2 ** (exponent - scale))) << BigInt(scale))
+  let y = step(x)
+  while (y < x) {
+    x = y
+    y = step(x)
+  }
+  return x
+}
+
+/**
+ * Computes the integer n-th root of a `bigint`, rounding toward zero, returning
+ * `Option.none()` when the root does not exist.
+ *
+ * **Details**
+ *
+ * For a non-negative input, returns the largest `bigint` whose `degree`-th
+ * power is less than or equal to the input. An odd degree also accepts a
+ * negative input and returns the negated root of its absolute value. Returns
+ * `Option.none()` when the degree is even and the input negative.
+ *
+ * **Gotchas**
+ *
+ * The degree must be a positive safe integer. Anything else, including `0`,
+ * `0.5`, `NaN` and `Infinity`, throws a `RangeError` instead of being rounded.
+ *
+ * **Example** (Calculating n-th roots safely)
+ *
+ * ```ts import.meta.vitest
+ * import { BigInt, Option } from "effect"
+ *
+ * BigInt.nthRoot(27n, 3) // => Option.some(3n)
+ * BigInt.nthRoot(30n, 3) // => Option.some(3n)
+ * BigInt.nthRoot(-27n, 3) // => Option.some(-3n)
+ * BigInt.nthRoot(-16n, 4) // => Option.none()
+ * ```
+ *
+ * @see {@link nthRootUnsafe} for throwing when the root does not exist
+ * @see {@link sqrt} for square roots
+ *
+ * @stability unstable
+ * @category math
+ * @since 4.1.5
+ */
+export const nthRoot: {
+  (degree: number): (self: bigint) => Option.Option<bigint>
+  (self: bigint, degree: number): Option.Option<bigint>
+} = dual(2, (self: bigint, degree: number): Option.Option<bigint> => {
+  if (!Number.isSafeInteger(degree) || degree < 1) {
+    throw new RangeError(`Degree must be a positive safe integer, got ${degree}`)
+  }
+  if (self >= bigint0) {
+    return Option.some(rootFloor(self, degree))
+  }
+  return degree % 2 === 0 ? Option.none() : Option.some(-rootFloor(-self, degree))
+})
+
+/**
+ * Computes the integer n-th root of a `bigint`, rounding toward zero.
+ *
+ * **When to use**
+ *
+ * Use when the root is known to exist, because the input is non-negative or
+ * the degree odd.
+ *
+ * **Gotchas**
+ *
+ * Throws a `RangeError` when the degree is even and the input negative, or
+ * when the degree is not a positive safe integer.
+ *
+ * **Example** (Calculating n-th roots unsafely)
+ *
+ * ```ts import.meta.vitest
+ * import { BigInt } from "effect"
+ *
+ * BigInt.nthRootUnsafe(1024n, 10) // => 2n
+ * BigInt.nthRootUnsafe(1023n, 10) // => 1n
+ * ```
+ *
+ * @see {@link nthRoot} for returning `Option.none` when the root does not exist
+ * @see {@link sqrtUnsafe} for square roots
+ *
+ * @stability unstable
+ * @category math
+ * @since 4.1.5
+ */
+export const nthRootUnsafe: {
+  (degree: number): (self: bigint) => bigint
+  (self: bigint, degree: number): bigint
+} = dual(
+  2,
+  (self: bigint, degree: number): bigint =>
+    Option.getOrThrowWith(
+      nthRoot(self, degree),
+      () => new RangeError(`Cannot take an integer root of degree ${degree} of ${self}`)
+    )
+)
 
 /**
  * Takes an `Iterable` of `bigint`s and returns their sum as a single `bigint`. Returns `0n` for an empty iterable.
@@ -742,6 +880,7 @@ export const sqrt = (n: bigint): Option.Option<bigint> =>
  * @see {@link sum} for adding two `bigint` values
  * @see {@link ReducerSum} for summing through APIs that consume a `Reducer`
  *
+ * @stability stable
  * @category math
  * @since 2.0.0
  */
@@ -771,6 +910,7 @@ export const sumAll = (collection: Iterable<bigint>): bigint => {
  * @see {@link multiply} for multiplying two `bigint` values
  * @see {@link ReducerMultiply} for multiplying through APIs that consume a `Reducer`
  *
+ * @stability stable
  * @category math
  * @since 2.0.0
  */
@@ -810,6 +950,7 @@ export const multiplyAll = (collection: Iterable<bigint>): bigint => {
  *
  * @see {@link fromNumber} for converting a safe integer number to `bigint`
  *
+ * @stability stable
  * @category converting
  * @since 2.0.0
  */
@@ -844,6 +985,7 @@ export const toNumber = (b: bigint): Option.Option<number> => {
  *
  * @see {@link BigInt} for native constructor coercion that throws on invalid input
  *
+ * @stability stable
  * @category converting
  * @since 2.4.12
  */
@@ -883,6 +1025,7 @@ export const fromString = (s: string): Option.Option<bigint> => {
  * @see {@link toNumber} for converting `bigint` values back to safe integer numbers
  * @see {@link BigInt} for native constructor coercion
  *
+ * @stability stable
  * @category converting
  * @since 2.4.12
  */
@@ -921,6 +1064,7 @@ export function fromNumber(n: number): Option.Option<bigint> {
  *
  * @see {@link divide} for quotient calculation with division-by-zero represented as `Option.none`
  *
+ * @stability stable
  * @category math
  * @since 4.0.0
  */
@@ -943,6 +1087,7 @@ export const remainder: {
  * @see {@link sumAll} for summing an iterable directly
  * @see {@link ReducerMultiply} for multiplying `bigint` values
  *
+ * @stability stable
  * @category math
  * @since 4.0.0
  */
@@ -962,6 +1107,7 @@ export const ReducerSum: Reducer.Reducer<bigint> = Reducer.make((a, b) => a + b,
  * @see {@link multiplyAll} for multiplying an iterable directly
  * @see {@link ReducerSum} for summing `bigint` values
  *
+ * @stability stable
  * @category math
  * @since 4.0.0
  */
@@ -984,6 +1130,7 @@ export const ReducerMultiply: Reducer.Reducer<bigint> = Reducer.make((a, b) => a
  * @see {@link CombinerMin} for keeping the smallest `bigint`
  * @see {@link max} for comparing two `bigint` values directly
  *
+ * @stability stable
  * @category math
  * @since 4.0.0
  */
@@ -999,6 +1146,7 @@ export const CombinerMax: Combiner.Combiner<bigint> = Combiner.max(Order)
  * @see {@link CombinerMax} for keeping the largest `bigint`
  * @see {@link min} for comparing two `bigint` values directly
  *
+ * @stability stable
  * @category math
  * @since 4.0.0
  */

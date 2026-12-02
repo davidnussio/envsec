@@ -12,7 +12,6 @@ import { addCommand } from "./cli/add.js";
 import { auditCommand } from "./cli/audit.js";
 import { cmdCommand } from "./cli/cmd.js";
 import { handleComplete } from "./cli/complete.js";
-import { copyCommand } from "./cli/copy.js";
 import { deleteCommand } from "./cli/delete.js";
 import { doctorCommand } from "./cli/doctor.js";
 import { envFileCommand } from "./cli/env-file.js";
@@ -20,7 +19,6 @@ import { envCommand } from "./cli/env.js";
 import { getCommand } from "./cli/get.js";
 import { listCommand } from "./cli/list.js";
 import { loadCommand } from "./cli/load.js";
-import { moveCommand } from "./cli/move.js";
 import { renameCommand } from "./cli/rename.js";
 import { rescueCommand } from "./cli/rescue.js";
 import { rootCommand } from "./cli/root.js";
@@ -29,6 +27,7 @@ import { searchCommand } from "./cli/search.js";
 import { secretCommand } from "./cli/secret.js";
 import { shareCommand } from "./cli/share.js";
 import { shellCommand } from "./cli/shell.js";
+import { copyCommand, moveCommand } from "./cli/transfer.js";
 import { tuiCommand } from "./cli/tui.js";
 import { generateCompletions } from "./completions/index.js";
 import type { ShellType } from "./completions/index.js";
@@ -123,9 +122,14 @@ const MUTATING_COMMANDS = new Set([
   "tui",
 ]);
 
+const SAVE_FLAGS = new Set(["--save", "-s"]);
+
 const isMutatingCommand = (): boolean => {
   const args = process.argv.slice(2);
-  return args.some((a) => MUTATING_COMMANDS.has(a));
+  // `run --save` stores a command, plain `run` changes nothing.
+  const savesCommand =
+    args.includes("run") && args.some((a) => SAVE_FLAGS.has(a));
+  return savesCommand || args.some((a) => MUTATING_COMMANDS.has(a));
 };
 
 export const runCliWithLayer = (
@@ -152,8 +156,9 @@ export const runCliWithLayer = (
 
   const shouldRefreshCache = isMutatingCommand();
 
+  // Also after a failure: the command may have stored something first.
   const program = shouldRefreshCache
-    ? cli.pipe(Effect.tap(() => refreshCache(cachePath)))
+    ? cli.pipe(Effect.ensuring(refreshCache(cachePath)))
     : cli;
 
   program.pipe(

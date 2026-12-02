@@ -55,7 +55,7 @@ Secrets are organized by context — a free-form label like \`myapp.dev\`, \`str
 
 ### Secret Keys
 
-Keys are one or more dot-separated segments (e.g. \`token\`, \`api.key\`, \`db.connection_string\`), up to 256 characters. Each segment starts with a letter or digit and may contain letters, digits, hyphens and underscores. The last segment becomes the credential store account; the context and any earlier segments form the service. When exported to environment variables, keys are converted to \`UPPER_SNAKE_CASE\` (e.g. \`api.token\` → \`API_TOKEN\`).
+Keys are one or more dot-separated segments (e.g. \`token\`, \`api.key\`, \`db.connection_string\`), up to 256 characters. Each segment starts with a letter or digit and may contain letters, digits, hyphens and underscores. The last segment becomes the credential store account; the context and any earlier segments form the service. When exported to environment variables, keys are converted to \`UPPER_SNAKE_CASE\`: dots and hyphens become underscores and a leading digit gets a \`_\` prefix (\`api.token\` → \`API_TOKEN\`, \`api-key\` → \`API_KEY\`, \`1pw.token\` → \`_1PW_TOKEN\`). If two keys of a context map to the same name, \`env\`, \`env-file\`, \`shell\`, \`run --inject\` and \`share\` fail and name them.
 
 ### Metadata Database
 
@@ -86,7 +86,7 @@ envsec secret --length 32                                       # standalone pas
 envsec secret --special --length 64 --prefix "pk_"              # standalone with options
 \`\`\`
 
-Character set options: \`--alphanumeric\` / \`-a\` (default, \`[a-zA-Z0-9]\`), \`--special\` / \`-s\` (adds \`!@#$%^&*\`), \`--all-chars\` / \`-A\` (93 printable ASCII characters: letters, digits and all punctuation except backslash; no space). The \`--prefix\` / \`-p\` flag prepends a fixed string (e.g. \`sk_\`, \`whsec_\`). Total stored length = prefix + \`--length\`. Uses \`crypto.randomBytes\` with rejection sampling to avoid modulo bias. When both \`--context\` and a key name are provided, the value is stored and printed. If either is missing, nothing is stored and the raw value is printed to stdout without a warning — works as a standalone password generator.
+Character set options: \`--alphanumeric\` / \`-a\` (default, \`[a-zA-Z0-9]\`), \`--special\` / \`-s\` (adds \`!@#$%^&*\`), \`--all-chars\` / \`-A\` (93 printable ASCII characters: letters, digits and all punctuation except backslash; no space). The \`--prefix\` / \`-p\` flag prepends a fixed string (e.g. \`sk_\`, \`whsec_\`). Total stored length = prefix + \`--length\`. Uses \`crypto.randomBytes\` with rejection sampling to avoid modulo bias. With a key, the value is stored in the context and not printed (\`--show\` prints it once, \`envsec get\` reads it back); a key without a context is an error. Without a key nothing is stored and the raw value is printed to stdout — a standalone password generator.
 
 ### Get a secret
 
@@ -171,6 +171,7 @@ envsec cmd delete deploy                     # delete a saved command
 \`\`\`bash
 envsec -c myapp.dev env-file
 envsec -c myapp.dev env-file --output .env.local
+envsec -c myapp.dev env-file --format json   # secrets.json with the keys as stored; \`load\` reads it back exactly
 \`\`\`
 
 ### Export as environment variables
@@ -197,6 +198,8 @@ envsec -c myapp.dev shell --quiet            # suppress banner
 envsec -c myapp.dev load
 envsec -c myapp.dev load --input .env.local
 envsec -c myapp.dev load --force             # overwrite existing
+envsec -c myapp.dev load --input secrets.json  # JSON object: { "api.token": "abc", "db": { "password": "x" } }
+cat secrets.json | envsec -c myapp.dev load --input -   # stdin; format detected, or --format dotenv|json
 \`\`\`
 
 Keys are converted from \`UPPER_SNAKE_CASE\` to \`dotted.lowercase\` (e.g. \`API_TOKEN\` → \`api.token\`).
@@ -219,7 +222,7 @@ envsec -c myapp.dev share --encrypt-to alice@example.com -o secrets.enc
 envsec -c myapp.dev --json share --encrypt-to alice@example.com -o secrets.enc
 \`\`\`
 
-To import a shared file, decrypt it and pass the result to \`load\` as a file path: \`load\` reads \`--input\`, not stdin, so a plain pipe does not work. On macOS and Linux use process substitution: \`envsec -c myapp.dev load --input <(gpg --decrypt secrets.enc)\`. On Windows, decrypt to a file first and remove it afterwards.
+To import a shared file (either format), decrypt it and pipe the result to \`load\`: \`gpg --decrypt secrets.enc | envsec -c myapp.dev load --input -\`.
 
 ### Audit
 

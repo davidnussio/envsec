@@ -5,6 +5,7 @@ import {
   expiresAtFromNow,
   parseDuration,
   SecretStore,
+  toEnvName,
 } from "@envsec/core";
 import type {
   MetadataStoreError,
@@ -13,9 +14,6 @@ import type {
 import { Effect, ManagedRuntime, Schema } from "effect";
 
 import type { EnvsecClientOptions } from "./types.js";
-
-const toEnvKey = (key: string): string =>
-  key.toUpperCase().replaceAll(".", "_").replaceAll("-", "_");
 
 type StoreError = UnsupportedPlatformError | MetadataStoreError;
 
@@ -173,7 +171,7 @@ export class EnvsecClient {
   async injectEnv(): Promise<void> {
     const secrets = await this.loadAll();
     for (const [k, v] of Object.entries(secrets)) {
-      process.env[toEnvKey(k)] = v;
+      process.env[toEnvName(k)] = v;
     }
   }
 

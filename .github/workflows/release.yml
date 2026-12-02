@@ -73,6 +73,10 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      # Trusted publishing: npm checks through OIDC that this workflow publishes,
+      # so there is no token, and the packages get provenance on the way. Each
+      # package lists release.yml as a trusted publisher on npmjs.com.
+      id-token: write
     steps:
       - uses: actions/checkout@v7
 
@@ -133,25 +137,23 @@ jobs:
         with:
           registry-url: "https://registry.npmjs.org"
 
-      - name: Publish @envsec/core to npm
-        run: pnpm -F @envsec/core publish --no-git-checks --tag ${{ steps.version.outputs.tag }}
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      # pnpm packs, because only pnpm rewrites the workspace:* dependencies to
+      # real versions. npm publishes, because trusted publishing needs npm
+      # 11.5.1 or later. Dependencies go first: core, then sdk and tui, then
+      # the CLI.
+      - name: Pack the packages
+        run: |
+          for pkg in @envsec/core @envsec/sdk @envsec/tui envsec; do
+            pnpm -F "$pkg" pack --pack-destination "$RUNNER_TEMP/package"
+          done
+          ls -l "$RUNNER_TEMP/package"
 
-      - name: Publish @envsec/sdk to npm
-        run: pnpm -F @envsec/sdk publish --no-git-checks --tag ${{ steps.version.outputs.tag }}
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
-      - name: Publish @envsec/tui to npm
-        run: pnpm -F @envsec/tui publish --no-git-checks --tag ${{ steps.version.outputs.tag }}
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
-      - name: Publish envsec CLI to npm
-        run: pnpm -F envsec publish --no-git-checks --tag ${{ steps.version.outputs.tag }}
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Publish to npm
+        run: |
+          npm install --global npm@11
+          for tarball in envsec-core envsec-sdk envsec-tui envsec; do
+            npm publish "$RUNNER_TEMP/package/${tarball}-${{ steps.version.outputs.version }}.tgz" --access public --tag ${{ steps.version.outputs.tag }}
+          done
 
       - name: Commit version bump
         run: |

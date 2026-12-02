@@ -14,6 +14,8 @@ export {
   formatTimeDistance,
   parseDuration,
 } from "./domain/duration.js";
+export type { EnvNameCollision } from "./domain/env-name.js";
+export { findEnvNameCollisions, toEnvName } from "./domain/env-name.js";
 export type { ParsedKey } from "./domain/secret-key.js";
 export { parse as parseSecretKey } from "./domain/secret-key.js";
 // ── Errors ──────────────────────────────────────────────────────────

@@ -9,10 +9,12 @@ import nodePath from "node:path";
 import {
   expiresAtFromNow,
   FileAccessError,
+  findEnvNameCollisions,
   formatTimeDistance,
   icons,
   parseDuration,
   SecretStore,
+  toEnvName,
   writePrivateFile,
 } from "@envsec/core";
 import type { EnvFileExport, SecretMetadata } from "@envsec/core";
@@ -912,7 +914,7 @@ const exportView = Effect.fn("tui.exportView")(function* exportView(
       unreadable.push(item.key);
       continue;
     }
-    const envKey = item.key.toUpperCase().replaceAll(".", "_");
+    const envKey = toEnvName(item.key);
     const escaped = value.value
       .replaceAll("\\", "\\\\")
       .replaceAll('"', '\\"')
@@ -920,15 +922,19 @@ const exportView = Effect.fn("tui.exportView")(function* exportView(
     lines.push(`${envKey}="${escaped}"`);
   }
 
-  // Never write a .env with silently empty values: abort if any secret
-  // could not be read, and only track exports that were actually written.
+  // Never write a .env with silently empty or overwritten values: abort if
+  // any secret could not be read or two keys share a variable name, and only
+  // track exports that were actually written.
+  const collisions = findEnvNameCollisions(secrets.map((item) => item.key));
+  let blocker: string | null = null;
+  if (unreadable.length > 0) {
+    blocker = `Cannot read ${unreadable.length} secret(s): ${unreadable.join(", ")}. Nothing exported.`;
+  } else if (collisions.length > 0) {
+    blocker = `Keys share a variable name (${collisions.map((shared) => `${shared.name}: ${shared.keys.join(", ")}`).join("; ")}). Nothing exported.`;
+  }
   const outcome =
-    unreadable.length > 0
-      ? {
-          message: `Cannot read ${unreadable.length} secret(s): ${unreadable.join(", ")}. Nothing exported.`,
-          ok: false,
-        }
-      : yield* Effect.try({
+    blocker === null
+      ? yield* Effect.try({
           catch: (cause) =>
             new FileAccessError({
               cause,
@@ -950,7 +956,8 @@ const exportView = Effect.fn("tui.exportView")(function* exportView(
               ok: true,
             }),
           })
-        );
+        )
+      : { message: blocker, ok: false };
 
   row += 1;
   renderMessage(row, outcome.message, outcome.ok ? "success" : "error");

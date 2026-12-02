@@ -10,9 +10,11 @@ import {
   ContextName,
   DatabaseConfigFrom,
   expiresAtFromNow,
+  findEnvNameCollisions,
   parseDuration,
   parseSecretKey,
   SecretStore,
+  toEnvName,
 } from "../dist/index.js";
 
 const EXPIRY_FORMAT = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/u;
@@ -81,4 +83,29 @@ test("uses the database path supplied to the SecretStore layer", async () => {
   } finally {
     rmSync(directory, { force: true, recursive: true });
   }
+});
+
+test("maps secret keys to names a shell accepts", () => {
+  assert.equal(toEnvName("api.token"), "API_TOKEN");
+  assert.equal(toEnvName("api-key"), "API_KEY");
+  assert.equal(toEnvName("db.connection_string"), "DB_CONNECTION_STRING");
+  assert.equal(toEnvName("1pw.token"), "_1PW_TOKEN");
+  assert.equal(toEnvName("ALREADY_UPPER"), "ALREADY_UPPER");
+});
+
+test("reports the keys that share an environment variable name", () => {
+  assert.deepEqual(findEnvNameCollisions(["api.token", "db.password"]), []);
+  assert.deepEqual(
+    findEnvNameCollisions([
+      "api-key",
+      "db.url",
+      "api.key",
+      "api_key",
+      "DB_URL",
+    ]),
+    [
+      { keys: ["api-key", "api.key", "api_key"], name: "API_KEY" },
+      { keys: ["db.url", "DB_URL"], name: "DB_URL" },
+    ]
+  );
 });
