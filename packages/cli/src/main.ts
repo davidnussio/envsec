@@ -79,8 +79,17 @@ if (tryFastComplete()) {
   process.exit(0);
 }
 
+/** Run by kubectl inside `envsec shell`, at every command: keep it light. */
+const CREDENTIAL_HELPER = "__credential";
+
 // Lazy import the full CLI only when needed
 const run = async () => {
+  if (process.argv[2] === CREDENTIAL_HELPER) {
+    const { runCredentialHelper } =
+      await import("./session/credential-helper.js");
+    await runCredentialHelper(process.argv.slice(3));
+    return;
+  }
   const mod = (await import("./cli-runner.js")) as {
     runCli: (customDbPath: string | undefined, cachePath: string) => void;
   };

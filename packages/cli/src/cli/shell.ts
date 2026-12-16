@@ -6,7 +6,9 @@ import { ShellNotFoundError, stderrUi } from "@envsec/core";
 import { Console, Effect } from "effect";
 import { Command, Flag as Options } from "effect/cli";
 
+import { startSession } from "../session/session.js";
 import { exitCodeForSignal } from "./execute-command.js";
+import { filesForShell } from "./file.js";
 import { fetchContextSecrets } from "./inject-secrets.js";
 import { requireContext } from "./root.js";
 
@@ -26,6 +28,13 @@ const noInheritOption = Options.Boolean("no-inherit").pipe(
 const quietOption = Options.Boolean("quiet").pipe(
   Options.withAlias("q"),
   Options.withDescription("Suppress startup/exit banner"),
+  Options.withDefault(false)
+);
+
+const noFilesOption = Options.Boolean("no-files").pipe(
+  Options.withDescription(
+    "Leave out the files of the context (see envsec file)"
+  ),
   Options.withDefault(false)
 );
 
@@ -86,6 +95,7 @@ const shellExists = (bin: string): Effect.Effect<void, ShellNotFoundError> =>
 const buildChildEnv = (
   ctx: string,
   secretEnv: Record<string, string>,
+  sessionEnv: Record<string, string>,
   bin: string,
   inherit: boolean
 ): Record<string, string> => {
@@ -96,6 +106,7 @@ const buildChildEnv = (
   const childEnv: Record<string, string> = {
     ...(parentEnv as Record<string, string>),
     ...secretEnv,
+    ...sessionEnv,
     ENVSEC_CONTEXT: ctx,
   };
 
@@ -110,8 +121,13 @@ const buildChildEnv = (
 export const shellCommand = Command.make(
   "shell",
   // oxlint-disable-next-line sort-keys -- key order sets the flag order in --help
-  { shell: shellOption, noInherit: noInheritOption, quiet: quietOption },
-  ({ shell: shellOpt, noInherit, quiet }) =>
+  {
+    shell: shellOption,
+    noInherit: noInheritOption,
+    noFiles: noFilesOption,
+    quiet: quietOption,
+  },
+  ({ shell: shellOpt, noInherit, noFiles, quiet }) =>
     Effect.gen(function* shellHandler() {
       const ctx = yield* requireContext;
 
@@ -129,39 +145,107 @@ export const shellCommand = Command.make(
       );
       yield* shellExists(bin);
 
-      const childEnv = buildChildEnv(ctx, secretEnv, bin, !noInherit);
+      const { files, withheld } = noFiles
+        ? { files: [], withheld: false }
+        : yield* filesForShell(ctx);
+      if (withheld) {
+        yield* Console.error(
+          `${stderrUi.icons.warning} The files of this context are not available while secrets are scrambled. See: envsec alerts restore`
+        );
+      }
+
+      const session =
+        files.length === 0
+          ? null
+          : yield* Effect.acquireRelease(
+              Effect.tryPromise({
+                catch: (error) =>
+                  new Error(
+                    `Cannot prepare the files: ${error instanceof Error ? error.message : String(error)}`
+                  ),
+                try: () => startSession(files),
+              }),
+              (opened) => Effect.sync(() => opened.close())
+            );
+
+      const childEnv = buildChildEnv(
+        ctx,
+        secretEnv,
+        session?.env ?? {},
+        bin,
+        !noInherit
+      );
 
       const count = Object.keys(secretEnv).length;
       if (!quiet) {
         yield* Console.error(
           `${stderrUi.icons.shell} envsec shell ${stderrUi.dim("—")} context: ${stderrUi.bold(ctx)} (${stderrUi.badge(count, "secret")} loaded)`
         );
+        if (files.length > 0) {
+          yield* Console.error(
+            `${stderrUi.icons.file} ${stderrUi.badge(files.length, "file")}: ${files.map(({ name }) => name).join(", ")} ${stderrUi.dim("(experimental)")}`
+          );
+        }
         yield* Console.error(
           `${stderrUi.dim("Type 'exit' or press Ctrl+D to leave the session.")}`
         );
       }
 
-      yield* Effect.callback((resume) => {
-        const child = spawn(bin, args, {
-          env: childEnv,
-          stdio: "inherit",
-        });
+      const command = session?.command({ args, bin }) ?? { args, bin };
 
-        child.on("error", () => {
-          resume(Effect.void);
-        });
+      yield* Effect.callback(
+        (resume: (result: Effect.Effect<void, ShellNotFoundError>) => void) => {
+          const child = spawn(command.bin, command.args, {
+            env: childEnv,
+            stdio: "inherit",
+          });
 
-        child.on("close", (code, signal) => {
-          if (!quiet) {
-            process.stderr.write(
-              `${stderrUi.icons.arrow} Exiting envsec shell ${stderrUi.dim("—")} secrets cleared.\n`
+          child.on("error", (error) => {
+            resume(
+              Effect.fail(
+                new ShellNotFoundError({
+                  message: `Cannot start the shell: ${error.message}`,
+                  shell: bin,
+                })
+              )
             );
-          }
-          process.exitCode = code ?? exitCodeForSignal(signal);
-          resume(Effect.void);
-        });
-      });
-    })
+          });
+
+          child.on("spawn", async () => {
+            const warnings =
+              (await session
+                ?.onStarted(child.pid ?? 0)
+                .catch((error: unknown) => [
+                  `SSH keys were not loaded: ${String(error)}`,
+                ])) ?? [];
+            for (const warning of warnings) {
+              process.stderr.write(`${stderrUi.icons.warning} ${warning}\n`);
+            }
+          });
+
+          child.on("close", (code, signal) => {
+            if (!quiet) {
+              const summary = session?.summary();
+              if (summary) {
+                process.stderr.write(`${stderrUi.icons.info} ${summary}\n`);
+              }
+              process.stderr.write(
+                `${stderrUi.icons.arrow} Exiting envsec shell ${stderrUi.dim("—")} secrets cleared.\n`
+              );
+            }
+            process.exitCode = code ?? exitCodeForSignal(signal);
+            resume(Effect.void);
+          });
+
+          // envsec is being stopped: the files go away, so the shell does too.
+          return Effect.sync(() => {
+            if (session) {
+              child.kill("SIGHUP");
+            }
+          });
+        }
+      );
+    }).pipe(Effect.scoped)
 ).pipe(
   Command.withDescription("Start a shell with the secrets in its environment")
 );
