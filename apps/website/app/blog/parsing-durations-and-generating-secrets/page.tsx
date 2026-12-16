@@ -247,7 +247,7 @@ const DurationsAndSecretsPost = () => (
       expired&quot;.
     </P>
     <P>
-      There is also an upper limit of <Mono>1000y</Mono>, added in envsec 1.1.3.
+      There is also an upper limit of <Mono>1000y</Mono>, added in envsec 1.2.0.
       Before it, <Mono>--expires 99999999999999y</Mono> parsed without complaint
       and then crashed with <Mono>RangeError: Invalid time value</Mono> when
       envsec computed the expiry date: a JavaScript <Mono>Date</Mono> ends in

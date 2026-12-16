@@ -277,7 +277,7 @@ const KeychainForValuesPost = () => (
     <P>
       Up to 1.1.2 the directory was set to <Mono>0700</Mono> on every run,
       whatever it was, so a <Mono>--db</Mono> in a project root or a shared
-      folder locked that folder down. Since 1.1.3 an existing directory you
+      folder locked that folder down. Since 1.2.0 an existing directory you
       point <Mono>--db</Mono> at keeps its permissions; only the database file
       is forced to <Mono>0600</Mono>.
     </P>
