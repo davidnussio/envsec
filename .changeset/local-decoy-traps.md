@@ -2,7 +2,7 @@
 "envsec": minor
 "@envsec/core": minor
 "@envsec/sdk": minor
-"@envsec/tui": patch
+"@envsec/tui": minor
 ---
 
-Add local decoy contexts, read alerts, an event log and optional AWS canary import. Decoys are hidden from routine discovery by default. Use `envsec trap test` to check notification delivery.
+Add decoy contexts and alerts. `envsec trap add` creates a context with synthetic credentials that looks like any other, and reading it alerts you. `envsec alerts` configures the desktop window, an optional webhook and shows the alert log, also from the TUI. With `envsec alerts scramble on`, reading a decoy makes envsec return wrong values for the real secrets until `envsec alerts restore`.

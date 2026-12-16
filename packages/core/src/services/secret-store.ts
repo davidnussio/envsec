@@ -1,27 +1,20 @@
 import { Context, Effect, Layer, Option } from "effect";
 
+import type { ReadOperation } from "../domain/alert.js";
+import { decodeValue, encodeValue } from "../domain/encoded-value.js";
+import { scramble } from "../domain/scramble.js";
 import { parse as parseSecretKey } from "../domain/secret-key.js";
-import type { ReadOperation } from "../domain/trap.js";
+import { randomTag, trapTag } from "../domain/trap.js";
 import { InvalidKeyError, SecretNotFoundError } from "../errors.js";
 import type { MetadataStoreError } from "../errors.js";
 import { PlatformKeychainAccessLive } from "../implementations/platform-keychain-access.js";
 import { SqliteMetadataStoreLive } from "../implementations/sqlite-metadata-store.js";
+import { makeAlerts } from "./alerts.js";
 import { DatabaseConfigDefault } from "./database-config.js";
 import type { DatabaseConfig } from "./database-config.js";
 import { KeychainAccess } from "./keychain-access.js";
 import { MetadataStore } from "./metadata-store.js";
-import type { ContextScope } from "./metadata-store.js";
 import { makeTraps } from "./traps.js";
-
-/** Prefix to identify base64-encoded values stored by envsec.
- *  Allows backward compatibility with legacy plaintext secrets. */
-const B64_PREFIX = "envsec:b64:";
-
-/** Encode secret values to base64 before storing in OS credential stores.
- *  This avoids platform-specific encoding issues (e.g. macOS security CLI
- *  returns hex for non-ASCII values, Windows cmdkey has escaping quirks). */
-const encodeValue = (value: string): string =>
-  `${B64_PREFIX}${Buffer.from(value, "utf-8").toString("base64")}`;
 
 const DOT = /\./gu;
 
@@ -47,23 +40,45 @@ const keychainAliases = (context: string, key: string): ContextKey[] => {
     .filter((alias) => alias.context !== context);
 };
 
-const decodeValue = (raw: string): string => {
-  if (raw.startsWith(B64_PREFIX)) {
-    return Buffer.from(raw.slice(B64_PREFIX.length), "base64").toString(
-      "utf-8"
-    );
-  }
-  // Legacy: return plaintext values as-is for backward compatibility
-  return raw;
-};
-
 export class SecretStore extends Context.Service<SecretStore>()(
   "envsec/SecretStore",
   {
     make: Effect.gen(function* make() {
       const keychain = yield* KeychainAccess;
       const metadata = yield* MetadataStore;
-      const traps = makeTraps(keychain, metadata.traps);
+      const alerts = makeAlerts(keychain, metadata.alerts);
+
+      /**
+       * Decoy values handed out or created by this process. Writing one back
+       * keeps it a decoy, so copy, move and rename carry the trap along.
+       */
+      const decoyValues = new Set<string>();
+
+      /**
+       * Scrambled values handed out by this process, with the real ones.
+       * Writing one back stores the real value: copy, move and rename must
+       * not destroy a secret while scrambling is on.
+       */
+      const scrambledValues = new Map<string, string>();
+
+      const tagFor = (context: string, key: string, value: string): string =>
+        decoyValues.has(value) ? trapTag(context, key, value) : randomTag();
+
+      /** Whether `raw`, the stored value of a secret, belongs to a decoy. */
+      const isDecoy = Effect.fnUntraced(function* isDecoy(
+        context: string,
+        key: string,
+        raw: string
+      ) {
+        if (!metadata.alerts) {
+          return false;
+        }
+        // Never fail here: the secret itself was read fine.
+        const tag = yield* metadata.alerts
+          .tag(context, key)
+          .pipe(Effect.orElseSucceed(() => null));
+        return tag === trapTag(context, key, decodeValue(raw));
+      });
 
       /** A secret that already exists under the same keychain item, if any. */
       const findKeychainAlias = Effect.fn("SecretStore.findKeychainAlias")(
@@ -86,12 +101,12 @@ export class SecretStore extends Context.Service<SecretStore>()(
       const set = Effect.fn("SecretStore.set")(function* set(
         context: string,
         key: string,
-        value: string,
+        given: string,
         expiresAt?: string | null
       ) {
+        const value = scrambledValues.get(given) ?? given;
         yield* Effect.logDebug(`Storing secret ${context}/${key}`);
         const parsed = yield* parseSecretKey(key, context);
-        yield* traps.guardWrite(context, key, value);
         // Writing would silently overwrite the other secret's value.
         const alias = yield* findKeychainAlias(context, key);
         if (Option.isSome(alias)) {
@@ -114,8 +129,20 @@ export class SecretStore extends Context.Service<SecretStore>()(
               )
             )
           : Option.none<string>();
+        if (
+          Option.isSome(previous) &&
+          (yield* isDecoy(context, key, previous.value))
+        ) {
+          yield* alerts.report({
+            context,
+            key,
+            kind: "change",
+            operation: "overwrite",
+          });
+        }
+        const tag = tagFor(context, key, value);
         yield* keychain.set(parsed.service, parsed.account, encodeValue(value));
-        yield* metadata.upsert(context, key, expiresAt).pipe(
+        yield* metadata.upsert(context, key, expiresAt, tag).pipe(
           Effect.catch((metadataError) =>
             Option.match(previous, {
               onNone: () => keychain.remove(parsed.service, parsed.account),
@@ -132,14 +159,9 @@ export class SecretStore extends Context.Service<SecretStore>()(
         operation: ReadOperation = "core"
       ) {
         yield* Effect.logDebug(`Reading secret ${context}/${key}`);
-        const trap = yield* traps.find(context);
-        yield* metadata.get(context, key, trap ? "all" : "ordinary");
-        if (trap) {
-          return yield* traps.read(trap, key, operation);
-        }
+        yield* metadata.get(context, key);
         const parsed = yield* parseSecretKey(key, context);
-        return yield* keychain.get(parsed.service, parsed.account).pipe(
-          Effect.map(decodeValue),
+        const raw = yield* keychain.get(parsed.service, parsed.account).pipe(
           Effect.catchTag("SecretNotFoundError", () =>
             Effect.fail(
               new SecretNotFoundError({
@@ -150,20 +172,48 @@ export class SecretStore extends Context.Service<SecretStore>()(
             )
           )
         );
+        const value = decodeValue(raw);
+        if (yield* isDecoy(context, key, raw)) {
+          decoyValues.add(value);
+          yield* alerts.report({ context, key, kind: "read", operation });
+          return value;
+        }
+        const scrambling = yield* alerts.scrambling();
+        if (scrambling) {
+          const wrong = scramble(scrambling.seed, `${context}\n${key}`, value);
+          scrambledValues.set(wrong, value);
+          return wrong;
+        }
+        return value;
       });
 
-      const getMetadata = Effect.fn("SecretStore.getMetadata")(
-        function* getMetadata(context: string, key: string) {
-          return yield* metadata.get(context, key, "all");
-        }
-      );
-
-      const remove = Effect.fn("SecretStore.remove")(function* remove(
+      /**
+       * Whether the keychain still holds a secret, without handing out its
+       * value. Health checks use it: they touch every secret, decoys included,
+       * and must not raise alerts.
+       */
+      const isStored = Effect.fn("SecretStore.isStored")(function* isStored(
         context: string,
         key: string
       ) {
         const parsed = yield* parseSecretKey(key, context);
-        yield* traps.guardWrite(context, key);
+        return yield* keychain.get(parsed.service, parsed.account).pipe(
+          Effect.as(true),
+          Effect.catchTag("SecretNotFoundError", () => Effect.succeed(false))
+        );
+      });
+
+      const getMetadata = Effect.fn("SecretStore.getMetadata")(
+        function* getMetadata(context: string, key: string) {
+          return yield* metadata.get(context, key);
+        }
+      );
+
+      const removeStored = Effect.fnUntraced(function* removeStored(
+        context: string,
+        key: string
+      ) {
+        const parsed = yield* parseSecretKey(key, context);
         // Secrets that collided before set() refused it share one item:
         // keep it for the alias that is still there.
         const alias = yield* findKeychainAlias(context, key);
@@ -173,6 +223,33 @@ export class SecretStore extends Context.Service<SecretStore>()(
             .pipe(Effect.catchTag("KeychainError", () => Effect.void));
         }
         yield* metadata.remove(context, key);
+      });
+
+      /** Like `isDecoy`, for a secret whose value was not read yet. */
+      const isStoredDecoy = Effect.fnUntraced(function* isStoredDecoy(
+        context: string,
+        key: string
+      ) {
+        const parsed = yield* parseSecretKey(key, context);
+        const raw = yield* keychain
+          .get(parsed.service, parsed.account)
+          .pipe(Effect.orElseSucceed(() => null));
+        return raw !== null && (yield* isDecoy(context, key, raw));
+      });
+
+      const remove = Effect.fn("SecretStore.remove")(function* remove(
+        context: string,
+        key: string
+      ) {
+        if (yield* isStoredDecoy(context, key)) {
+          yield* alerts.report({
+            context,
+            key,
+            kind: "change",
+            operation: "delete",
+          });
+        }
+        yield* removeStored(context, key);
       });
 
       const search = Effect.fn("SecretStore.search")(function* search(
@@ -189,20 +266,19 @@ export class SecretStore extends Context.Service<SecretStore>()(
       });
 
       const searchContexts = Effect.fn("SecretStore.searchContexts")(
-        function* searchContexts(pattern: string, scope?: ContextScope) {
-          return yield* metadata.searchContexts(pattern, scope);
+        function* searchContexts(pattern: string) {
+          return yield* metadata.searchContexts(pattern);
         }
       );
 
       const listContexts = Effect.fn("SecretStore.listContexts")(
-        function* listContexts(scope?: ContextScope) {
-          return yield* metadata.listContexts(scope);
+        function* listContexts() {
+          return yield* metadata.listContexts();
         }
       );
 
       const saveCommand = Effect.fn("SecretStore.saveCommand")(
         function* saveCommand(name: string, command: string, context: string) {
-          yield* traps.guardWrite(context, name);
           yield* metadata.saveCommand(name, command, context);
         }
       );
@@ -285,12 +361,27 @@ export class SecretStore extends Context.Service<SecretStore>()(
         }
       );
 
+      const traps = makeTraps({
+        alerts,
+        isDecoy: isStoredDecoy,
+        keychain,
+        metadata,
+        removeStored,
+        store: (context, key, value) => {
+          decoyValues.add(value);
+          return set(context, key, value);
+        },
+        withBatch,
+      });
+
       return {
+        alerts,
         beginBatch,
         endBatch,
         get,
         getCommand,
         getMetadata,
+        isStored,
         list,
         listAllExpiring,
         listCommands,
@@ -341,8 +432,8 @@ export class SecretStore extends Context.Service<SecretStore>()(
     operation?: ReadOperation
   ) => this.use((store) => store.get(context, key, operation));
 
-  static readonly isTrap = (context: string) =>
-    this.use((store) => store.traps.find(context).pipe(Effect.map(Boolean)));
+  static readonly isStored = (context: string, key: string) =>
+    this.use((store) => store.isStored(context, key));
 
   static readonly getMetadata = (context: string, key: string) =>
     this.use((store) => store.getMetadata(context, key));
@@ -356,11 +447,11 @@ export class SecretStore extends Context.Service<SecretStore>()(
   static readonly list = (context: string) =>
     this.use((store) => store.list(context));
 
-  static readonly searchContexts = (pattern: string, scope?: ContextScope) =>
-    this.use((store) => store.searchContexts(pattern, scope));
+  static readonly searchContexts = (pattern: string) =>
+    this.use((store) => store.searchContexts(pattern));
 
-  static readonly listContexts = (scope?: ContextScope) =>
-    this.use((store) => store.listContexts(scope));
+  static readonly listContexts = () =>
+    this.use((store) => store.listContexts());
 
   static readonly saveCommand = (
     name: string,

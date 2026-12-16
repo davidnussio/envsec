@@ -7,9 +7,15 @@
 export type { ContextName as ContextNameType } from "./domain/context-name.js";
 
 // ── Domain ──────────────────────────────────────────────────────────
-export { trapTemplates } from "./domain/trap.js";
-export type { TrapTemplateName, ReadOperation } from "./domain/trap.js";
-export { TrapAlerts } from "./services/trap-alerts.js";
+export {
+  describeAlert,
+  desktopModes,
+  type AlertLogEntry,
+  type AlertSettingsShape,
+  type DesktopMode,
+  type ReadOperation,
+} from "./domain/alert.js";
+export { trapTemplates, type TrapTemplateName } from "./domain/trap.js";
 export { ContextName } from "./domain/context-name.js";
 export {
   expiresAtFromNow,
@@ -55,12 +61,22 @@ export {
 } from "./services/database-config.js";
 export { KeychainAccess } from "./services/keychain-access.js";
 export {
+  type AlertRepository,
   type CommandMetadata,
   type EnvFileExport,
   MetadataStore,
   type SecretMetadata,
 } from "./services/metadata-store.js";
 // ── Services ────────────────────────────────────────────────────────
+export {
+  AlertChannels,
+  type AlertChannelsShape,
+} from "./services/alert-channels.js";
+export type {
+  AlertDelivery,
+  DeliveryStatus,
+  LoadedAlertSettings,
+} from "./services/alerts.js";
 export { SecretStore } from "./services/secret-store.js";
 
 // ── UI ──────────────────────────────────────────────────────────────

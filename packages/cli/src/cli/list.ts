@@ -31,7 +31,7 @@ const formatSecretLine = (
 const listContexts = Effect.fn("listContexts")(function* listContexts(
   jsonMode: boolean
 ) {
-  const contexts = yield* SecretStore.listContexts("cli");
+  const contexts = yield* SecretStore.listContexts();
   if (jsonMode) {
     yield* Console.log(JSON.stringify(contexts));
     return;
@@ -80,4 +80,4 @@ export const listCommand = Command.make("list", {}, () =>
     }
     yield* listSecrets(context.value, jsonMode);
   })
-).pipe(Command.withDescription("List contexts or the keys in a context"));
+).pipe(Command.withDescription("List secrets in a context, or all contexts"));

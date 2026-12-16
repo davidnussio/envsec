@@ -15,7 +15,7 @@ export const searchCommand = Command.make(
       const jsonMode = yield* isJsonOutput;
 
       if (Option.isNone(context)) {
-        const results = yield* SecretStore.searchContexts(pattern, "cli");
+        const results = yield* SecretStore.searchContexts(pattern);
 
         if (jsonMode) {
           yield* Console.log(JSON.stringify(results));

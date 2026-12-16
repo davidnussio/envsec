@@ -9,6 +9,7 @@ import { Command } from "effect/cli";
 
 import { envsecVersion } from "./build-info.js";
 import { addCommand } from "./cli/add.js";
+import { alertsCommand } from "./cli/alerts.js";
 import { auditCommand } from "./cli/audit.js";
 import { cmdCommand } from "./cli/cmd.js";
 import { handleComplete } from "./cli/complete.js";
@@ -55,6 +56,7 @@ const command = rootCommand.pipe(
     shareCommand,
     shellCommand,
     trapCommand,
+    alertsCommand,
     tuiCommand,
     auditCommand,
     doctorCommand,
@@ -120,6 +122,8 @@ const MUTATING_COMMANDS = new Set([
   "move",
   "copy",
   "secret",
+  // A decoy is listed and completed like any other context.
+  "trap",
   // The TUI can add, edit and delete secrets.
   "tui",
 ]);

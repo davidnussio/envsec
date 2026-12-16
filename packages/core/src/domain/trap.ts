@@ -1,95 +1,89 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHmac, randomBytes, randomInt } from "node:crypto";
+import { crc32 } from "node:zlib";
 
 import { Schema } from "effect";
 
-import { ContextName } from "./context-name.js";
+import { BASE32, BASE62, githubChecksum } from "./alphabets.js";
 
 export const trapTemplates = ["aws", "github", "stripe", "postgres"] as const;
-export const TrapTemplate = Schema.Literals(trapTemplates);
-export type TrapTemplateName = typeof TrapTemplate.Type;
+export type TrapTemplateName = (typeof trapTemplates)[number];
 
-export const TrapRecord = Schema.Struct({
-  context: ContextName,
-  id: Schema.String.check(Schema.isUUID()),
-  template: TrapTemplate,
-  visible: Schema.Boolean,
-});
+/**
+ * Every row of the metadata store carries a tag. For an ordinary secret it is
+ * random; for a decoy it is this digest, keyed by the decoy's own value. The
+ * two look alike, so the database never says which secrets are decoys: that
+ * takes the value, and reading the value through envsec raises the alert.
+ *
+ * The context and key are part of the digest so copies of one decoy do not
+ * share a tag, which random tags never do.
+ */
+export const trapTag = (context: string, key: string, value: string): string =>
+  createHmac("sha256", value).update(`${context}\n${key}`).digest("hex");
 
-export type Trap = typeof TrapRecord.Type;
+/** A tag with the same shape as `trapTag`, for an ordinary secret. */
+export const randomTag = (): string => randomBytes(32).toString("hex");
 
-export const TrapOperation = Schema.Literals([
-  "core",
-  "get",
-  "env",
-  "env-file",
-  "share",
-  "shell",
-  "run",
-  "cmd run",
-  "sdk.get",
-  "sdk.loadAll",
-  "tui.reveal",
-  "tui.export",
-  "copy",
-  "move",
-  "rename",
-  "trap add",
-  "trap list",
-  "trap remove",
-  "trap test",
-]);
+// ── Synthetic credentials ───────────────────────────────────────────
+// Generated locally: no API calls and no provisioned accounts. They follow
+// the format of the real ones, so a scanner or a reader cannot dismiss them.
 
-export type ReadOperation = Exclude<
-  typeof TrapOperation.Type,
-  `trap ${string}`
->;
+const AWS_ID_LENGTH = 16;
+const AWS_SECRET_BYTES = 30;
+const GITHUB_RANDOM_LENGTH = 30;
+const STRIPE_RANDOM_LENGTH = 97;
+const POSTGRES_PASSWORD_LENGTH = 28;
 
-export const TrapEvent = Schema.Struct({
-  at: Schema.String,
-  context: Schema.NullOr(ContextName),
-  cwd: Schema.String,
-  key: Schema.NullOr(Schema.String),
-  kind: Schema.Literals(["read", "admin", "test"]),
-  operation: TrapOperation,
-  pid: Schema.Number,
-  ppid: Schema.Number,
-  processes: Schema.Array(Schema.String),
-});
+const pick = <A>(choices: readonly [A, ...A[]]): A =>
+  choices[randomInt(choices.length)] ?? choices[0];
 
-export type TrapLogEntry = typeof TrapEvent.Type;
+const randomText = (alphabet: string, length: number): string =>
+  Array.from({ length }, () => alphabet[randomInt(alphabet.length)] ?? "").join(
+    ""
+  );
 
-export const fingerprint = (value: string) =>
-  createHash("sha256").update(value).digest("hex");
+const githubToken = (): string => {
+  const random = randomText(BASE62, GITHUB_RANDOM_LENGTH);
+  return `ghp_${random}${githubChecksum(crc32(random))}`;
+};
 
-const token = (bytes: number) => randomBytes(bytes).toString("hex");
+/** `.internal` is reserved for private networks: it has no public DNS. */
+const postgresUrl = (): string => {
+  const user = pick(["app", "admin", "postgres", "service"]);
+  const host = pick(["db", "db-prod", "postgres", "pg-primary", "rds-main"]);
+  const database = pick(["app", "main", "production", "core"]);
+  const password = randomText(BASE62, POSTGRES_PASSWORD_LENGTH);
+  return `postgresql://${user}:${password}@${host}.internal:5432/${database}`;
+};
 
-// Generated locally. No API calls, real hostnames or provisioned accounts.
 export const generateTrap = (
   template: TrapTemplateName
 ): Record<string, string> => {
   switch (template) {
     case "aws": {
       return {
-        "aws.access.key.id": `AKIA${token(8).toUpperCase()}`,
-        "aws.secret.access.key": randomBytes(30).toString("base64"),
+        "aws.access.key.id": `AKIA${randomText(BASE32, AWS_ID_LENGTH)}`,
+        "aws.secret.access.key":
+          randomBytes(AWS_SECRET_BYTES).toString("base64"),
       };
     }
     case "github": {
-      return { "github.token": `ghp_${token(18)}` };
+      return { "github.token": githubToken() };
     }
     case "stripe": {
-      return { "stripe.secret.key": `sk_live_${token(16)}` };
+      return {
+        "stripe.secret.key": `sk_live_51${randomText(BASE62, STRIPE_RANDOM_LENGTH)}`,
+      };
     }
     case "postgres": {
-      return {
-        "database.url": `postgresql://admin:${token(20)}@db.prod.invalid:5432/app`,
-      };
+      return { "database.url": postgresUrl() };
     }
     default: {
       throw new Error("Unknown trap template");
     }
   }
 };
+
+// ── Imported AWS canary ─────────────────────────────────────────────
 
 const AwsCanary = Schema.Struct({
   AWS_ACCESS_KEY_ID: Schema.String.check(
@@ -103,9 +97,7 @@ const AwsCanary = Schema.Struct({
 export const decodeAwsCanary = (input: string): Record<string, string> => {
   const pair = Schema.decodeUnknownSync(Schema.fromJsonString(AwsCanary))(
     input,
-    {
-      onExcessProperty: "error",
-    }
+    { onExcessProperty: "error" }
   );
   return {
     "aws.access.key.id": pair.AWS_ACCESS_KEY_ID,

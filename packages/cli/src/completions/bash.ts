@@ -63,7 +63,7 @@ _envsec_completions() {
         esac
         if [[ -z "$cmd" ]]; then
             case "$word" in
-                add|get|delete|del|search|list|run|env|env-file|load|rescue|cmd|audit|share|rename|move|copy|secret|shell|tui|doctor|trap)
+                add|get|delete|del|search|list|run|env|env-file|load|rescue|cmd|audit|share|rename|move|copy|secret|shell|tui|doctor|trap|alerts)
                     cmd="$word"
                     ;;
             esac
@@ -124,7 +124,7 @@ _envsec_completions() {
     if [[ "$cur" == -* ]]; then
         case "$cmd" in
             "")
-                opts="-c -d -h --context --debug --json --db --completions --help --version add get delete del search list run env env-file load rescue cmd audit share rename move copy secret shell tui doctor trap"
+                opts="-c -d -h --context --debug --json --db --completions --help --version add get delete del search list run env env-file load rescue cmd audit share rename move copy secret shell tui doctor trap alerts"
                 ;;
             add)
                 opts="-v -e -h --value --expires --help"
@@ -139,7 +139,10 @@ _envsec_completions() {
                 opts="-h --help"
                 ;;
             trap)
-                opts="--template --visible --stdin -h --help"
+                opts="--template --stdin -h --help"
+                ;;
+            alerts)
+                opts="--remove -h --help"
                 ;;
             run)
                 opts="-s -n -i -h --save --name --inject --help"
@@ -195,7 +198,7 @@ _envsec_completions() {
     case "$cmd" in
         "")
             # Top-level: complete subcommands
-            COMPREPLY=( $(compgen -W "add get delete del search list run env env-file load rescue cmd audit share rename move copy secret shell tui doctor trap" -- "$cur") )
+            COMPREPLY=( $(compgen -W "add get delete del search list run env env-file load rescue cmd audit share rename move copy secret shell tui doctor trap alerts" -- "$cur") )
             ;;
         get|delete|del|add|secret)
             # Complete secret keys if context is known
@@ -215,7 +218,16 @@ _envsec_completions() {
             ;;
         trap)
             if [[ "$prev" == "trap" ]]; then
-                COMPREPLY=( $(compgen -W "add list log remove test" -- "$cur") )
+                COMPREPLY=( $(compgen -W "add rm" -- "$cur") )
+            fi
+            ;;
+        alerts)
+            if [[ "$prev" == "alerts" ]]; then
+                COMPREPLY=( $(compgen -W "desktop webhook scramble restore test log" -- "$cur") )
+            elif [[ "$prev" == "desktop" ]]; then
+                COMPREPLY=( $(compgen -W "window banner off" -- "$cur") )
+            elif [[ "$prev" == "scramble" ]]; then
+                COMPREPLY=( $(compgen -W "on off" -- "$cur") )
             fi
             ;;
         cmd)

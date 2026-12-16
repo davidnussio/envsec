@@ -240,7 +240,7 @@ const syncSecret = (
 ) =>
   Effect.gen(function* storeSecret() {
     if (options.exists) {
-      const current = yield* SecretStore.get(context, key).pipe(
+      const current = yield* SecretStore.get(context, key, "rescue").pipe(
         Effect.orElseSucceed(() => null)
       );
       if (current === value) {
@@ -271,14 +271,6 @@ const syncContext = Effect.fn("syncContext")(function* syncContext(
   context: RescueContext,
   options: { readonly force: boolean; readonly write: boolean }
 ) {
-  if (yield* SecretStore.isTrap(context.name)) {
-    return [...context.secrets.keys()].map((key): ImportOutcome => ({
-      context: context.name,
-      key,
-      message: "Reserved decoy context, choose another name",
-      status: "failed",
-    }));
-  }
   const existing = new Set(
     (yield* SecretStore.list(context.name)).map((item) => item.key)
   );
@@ -355,7 +347,7 @@ const verifyInKeychain = (file: RescueFile) =>
   Effect.forEach(
     file.entries,
     (entry) =>
-      SecretStore.get(file.context, entry.key).pipe(
+      SecretStore.get(file.context, entry.key, "rescue").pipe(
         Effect.map((stored) => stored === entry.value),
         Effect.orElseSucceed(() => false)
       ),

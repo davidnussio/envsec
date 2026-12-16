@@ -1,29 +1,12 @@
 import { Context } from "effect";
 import type { Effect } from "effect";
 
-import type { Trap, TrapLogEntry } from "../domain/trap.js";
+import type { AlertLogEntry } from "../domain/alert.js";
 import type {
   CommandNotFoundError,
   MetadataStoreError,
   SecretNotFoundError,
 } from "../errors.js";
-
-export type ContextScope = "ordinary" | "cli";
-
-type Query<A> = Effect.Effect<A, MetadataStoreError>;
-
-export interface TrapRepository {
-  readonly add: (
-    trap: Trap,
-    fingerprints: Record<string, string>
-  ) => Query<void>;
-  readonly containsFingerprint: (digest: string) => Query<boolean>;
-  readonly find: (context: string) => Query<Trap | null>;
-  readonly list: () => Query<Trap[]>;
-  readonly log: () => Query<TrapLogEntry[]>;
-  readonly record: (event: TrapLogEntry) => Query<void>;
-  readonly remove: (trap: Trap) => Query<void>;
-}
 
 export interface SecretMetadata {
   readonly created_at: string;
@@ -32,19 +15,53 @@ export interface SecretMetadata {
   readonly updated_at: string;
 }
 
+export interface ScrambleState {
+  readonly seed: string;
+  readonly since: string;
+}
+
+/** What decoys and alerts need from the metadata store. */
+export interface AlertRepository {
+  /** Recorded events, newest first. */
+  readonly log: () => Effect.Effect<AlertLogEntry[], MetadataStoreError>;
+  /**
+   * Store an event. `notify` is false when another event for the same context
+   * was already notified after `quietSince`.
+   */
+  readonly record: (
+    event: AlertLogEntry,
+    quietSince: string | null
+  ) => Effect.Effect<{ readonly notify: boolean }, MetadataStoreError>;
+  /** When real secrets started to be returned scrambled, if they are. */
+  readonly scrambling: () => Effect.Effect<
+    ScrambleState | null,
+    MetadataStoreError
+  >;
+  /** Start scrambling. Keeps the current state when it is already on. */
+  readonly startScrambling: (
+    state: ScrambleState
+  ) => Effect.Effect<void, MetadataStoreError>;
+  readonly stopScrambling: () => Effect.Effect<void, MetadataStoreError>;
+  readonly tag: (
+    context: string,
+    key: string
+  ) => Effect.Effect<string | null, MetadataStoreError>;
+}
+
 export class MetadataStore extends Context.Service<
   MetadataStore,
   {
-    readonly traps?: TrapRepository;
+    /** Absent in adapters that only store ordinary secrets. */
+    readonly alerts?: AlertRepository;
     readonly upsert: (
       env: string,
       key: string,
-      expiresAt?: string | null
+      expiresAt?: string | null,
+      tag?: string
     ) => Effect.Effect<void, MetadataStoreError>;
     readonly get: (
       env: string,
-      key: string,
-      scope?: "ordinary" | "all"
+      key: string
     ) => Effect.Effect<
       SecretMetadata,
       SecretNotFoundError | MetadataStoreError
@@ -64,15 +81,12 @@ export class MetadataStore extends Context.Service<
       MetadataStoreError
     >;
     readonly searchContexts: (
-      pattern: string,
-      scope?: ContextScope
+      pattern: string
     ) => Effect.Effect<
       { context: string; count: number }[],
       MetadataStoreError
     >;
-    readonly listContexts: (
-      scope?: ContextScope
-    ) => Effect.Effect<
+    readonly listContexts: () => Effect.Effect<
       { context: string; count: number }[],
       MetadataStoreError
     >;

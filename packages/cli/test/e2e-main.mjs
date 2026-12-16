@@ -1,15 +1,20 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 
 import {
+  AlertChannels,
   DatabaseConfigFrom,
   KeychainAccess,
   KeychainError,
   SecretNotFoundError,
   SecretStore,
   SqliteMetadataStoreLive,
-  TrapAlerts,
 } from "@envsec/core";
 import { Effect, Layer } from "effect";
 
@@ -107,13 +112,25 @@ const fileKeychainLayer = Layer.succeed(
 const metadataLayer = SqliteMetadataStoreLive.pipe(
   Layer.provide(DatabaseConfigFrom(databasePath))
 );
+/** Log deliveries to a file instead of alerting whoever runs the tests. */
+const deliver = (channel, detail, event) => {
+  if (process.env.ENVSEC_E2E_ALERTS) {
+    const { context, kind, operation } = event;
+    appendFileSync(
+      process.env.ENVSEC_E2E_ALERTS,
+      `${JSON.stringify({ channel, context, detail, kind, operation })}\n`
+    );
+  }
+  return Promise.resolve(true);
+};
+const channelsLayer = Layer.succeed(AlertChannels, {
+  desktop: (event, mode) => deliver("desktop", mode, event),
+  systemLog: (event) => deliver("systemLog", null, event),
+  webhook: (url, event) => deliver("webhook", url, event),
+});
 const secretStoreLayer = SecretStore.layerNoDeps.pipe(
   Layer.provide(Layer.merge(fileKeychainLayer, metadataLayer)),
-  Layer.provideMerge(
-    Layer.succeed(TrapAlerts, () =>
-      Promise.resolve({ notification: false, systemLog: false })
-    )
-  )
+  Layer.provideMerge(channelsLayer)
 );
 const cachePath = path.join(path.dirname(databasePath), "completions.cache");
 const { runCliWithLayer } = await import("../dist/cli-runner.js");

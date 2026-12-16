@@ -1,144 +1,103 @@
 import { readFileSync } from "node:fs";
 
-import { bold, icons, SecretStore, trapTemplates } from "@envsec/core";
+import { bold, dim, icons, SecretStore, trapTemplates } from "@envsec/core";
 import type { TrapTemplateName } from "@envsec/core";
-import { Console, Effect } from "effect";
+import { Console, Effect, Option } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 
+import { readLine } from "./prompt.js";
 import { decodeContext, isJsonOutput } from "./root.js";
 
-const name = Argument.String("name").pipe(
-  Argument.withDescription("Decoy context name")
+const nameArg = Argument.String("name").pipe(
+  Argument.withDescription(
+    "Decoy context name (omit to be asked, which keeps it out of the shell history)"
+  ),
+  Argument.optional
 );
 
-const add = Command.make(
+const resolveName = Effect.fn("resolveName")(function* resolveName(
+  name: Option.Option<string>
+) {
+  return yield* decodeContext(
+    Option.isSome(name)
+      ? name.value
+      : yield* readLine(`${icons.folder} Decoy context name: `)
+  );
+});
+
+const readCanary = Effect.fn("readCanary")(function* readCanary(
+  name: Option.Option<string>
+) {
+  if (Option.isNone(name)) {
+    return yield* Effect.fail(
+      new Error("Pass the decoy name as an argument when using --stdin")
+    );
+  }
+  if (process.stdin.isTTY) {
+    return yield* Effect.fail(
+      new Error("Pipe an AWS canary JSON object to stdin")
+    );
+  }
+  return yield* Effect.try({
+    catch: () => new Error("Cannot read canary JSON from stdin"),
+    try: () => readFileSync(0, "utf-8"),
+  });
+});
+
+const addCommand = Command.make(
   "add",
+  // oxlint-disable-next-line sort-keys -- key order sets the argument/flag order in --help
   {
-    name,
-    stdin: Flag.Boolean("stdin").pipe(
-      Flag.withDefault(false),
-      Flag.withDescription(
-        "Read an AWS canary pair as JSON from stdin. Never use real credentials."
-      )
-    ),
+    name: nameArg,
     template: Flag.Literals("template", [...trapTemplates]).pipe(
-      Flag.withDescription("Generate synthetic credentials for this service"),
+      Flag.withDescription("Kind of synthetic credentials to generate"),
       Flag.withDefault("aws" as TrapTemplateName)
     ),
-    visible: Flag.Boolean("visible").pipe(
-      Flag.withDefault(false),
+    stdin: Flag.Boolean("stdin").pipe(
       Flag.withDescription(
-        "Include this context in ordinary CLI list and search results"
-      )
+        "Read an AWS canary pair as JSON from stdin. Never use real credentials."
+      ),
+      Flag.withDefault(false)
     ),
   },
-  (args) =>
+  ({ name, stdin, template }) =>
     Effect.gen(function* addTrap() {
-      const context = yield* decodeContext(args.name);
-      if (args.stdin && process.stdin.isTTY) {
-        return yield* Effect.fail(
-          new Error("Pipe an AWS canary JSON object to stdin")
-        );
-      }
-      const input = args.stdin
-        ? yield* Effect.try({
-            catch: () => new Error("Cannot read canary JSON from stdin"),
-            try: () => readFileSync(0, "utf-8"),
-          })
-        : undefined;
+      const input = stdin ? yield* readCanary(name) : undefined;
+      const context = yield* resolveName(name);
       const { traps } = yield* SecretStore;
-      const trap = yield* traps.add(
-        context,
-        args.template,
-        args.visible,
-        input
-      );
+      const trap = yield* traps.add(context, template, input);
+      if (yield* isJsonOutput) {
+        yield* Console.log(JSON.stringify(trap));
+        return;
+      }
       yield* Console.log(
-        (yield* isJsonOutput)
-          ? JSON.stringify(trap)
-          : `${icons.success} Armed ${bold(context)} (${trap.template}, ${trap.visible ? "visible" : "hidden"})`
+        `${icons.success} Decoy ${bold(`"${context}"`)} is armed: ${trap.keys.join(", ")}\n${dim("  It looks like any other context, also to you. envsec will not tell you it is a decoy, so write the name down.")}`
       );
     })
-).pipe(Command.withDescription("Create an isolated, read-only decoy context"));
-
-const list = Command.make("list", {}, () =>
-  Effect.gen(function* listTraps() {
-    const { traps } = yield* SecretStore;
-    const rows = yield* traps.list();
-    if (yield* isJsonOutput) {
-      return yield* Console.log(JSON.stringify(rows));
-    }
-    if (rows.length === 0) {
-      return yield* Console.log(`${icons.empty} No active traps.`);
-    }
-    for (const row of rows) {
-      yield* Console.log(
-        `${icons.folder} ${bold(row.context)}  ${row.template}  ${row.visible ? "visible" : "hidden"}`
-      );
-    }
-  })
 ).pipe(
   Command.withDescription(
-    "List active decoys and issue an administrative alert"
+    "Create a decoy context that raises an alert when it is read"
   )
 );
 
-const remove = Command.make("remove", { name }, (args) =>
+const rmCommand = Command.make("rm", { name: nameArg }, ({ name }) =>
   Effect.gen(function* removeTrap() {
-    const context = yield* decodeContext(args.name);
+    const context = yield* resolveName(name);
     const { traps } = yield* SecretStore;
-    yield* traps.remove(context);
-    yield* Console.log(
-      (yield* isJsonOutput)
-        ? JSON.stringify({ context, removed: true })
-        : `${icons.trash} Removed decoy ${bold(context)}`
-    );
-  })
-).pipe(Command.withDescription("Retire one decoy and keep its event history"));
-
-const log = Command.make("log", {}, () =>
-  Effect.gen(function* trapLog() {
-    const { traps } = yield* SecretStore;
-    const events = yield* traps.log();
-    if (yield* isJsonOutput) {
-      return yield* Console.log(JSON.stringify(events));
-    }
-    if (events.length === 0) {
-      return yield* Console.log(`${icons.empty} No trap events.`);
-    }
-    for (const event of events) {
-      const target = [event.context, event.key].filter(Boolean).join("/");
-      const origin = event.processes.join(` ${icons.arrow} `);
-      const icon = event.kind === "read" ? icons.warning : icons.clock;
-      yield* Console.log(
-        `${icon} ${event.at}  ${bold(event.kind)}  ${event.operation}  ${target}\n  PID ${event.pid}  PPID ${event.ppid}  ${origin}\n  ${event.cwd}`
-      );
-    }
-  })
-).pipe(Command.withDescription("Show the last 500 local events, newest first"));
-
-const status = (accepted: boolean) =>
-  accepted ? "request accepted" : "unavailable";
-
-const test = Command.make("test", {}, () =>
-  Effect.gen(function* testTrap() {
-    const { traps } = yield* SecretStore;
-    const result = yield* traps.test();
+    const result = yield* traps.remove(context);
     yield* Console.log(
       (yield* isJsonOutput)
         ? JSON.stringify(result)
-        : `${icons.success} Test event recorded. Desktop: ${status(result.notification)}. System log: ${status(result.systemLog)}. Check envsec trap log.`
+        : `${icons.trash} Decoy ${bold(`"${context}"`)} removed`
     );
   })
 ).pipe(
   Command.withDescription(
-    "Check local alert delivery without reading any credentials"
+    "Remove a decoy by its exact name. Raises an alert, also when the name is wrong"
   )
 );
 
-export const trapCommand = Command.make("trap", {}).pipe(
-  Command.withDescription(
-    "Manage local decoy contexts and inspect read alerts"
-  ),
-  Command.withSubcommands([add, list, remove, log, test])
+export const trapCommand = Command.make("trap").pipe(
+  Command.withDescription("Create and remove decoy contexts"),
+  Command.withSubcommands([addCommand, rmCommand])
 );

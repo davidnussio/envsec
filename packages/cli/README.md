@@ -15,7 +15,7 @@ Secure environment secrets management using native OS credential stores.
 - Organize secrets by context (e.g. `myapp.dev`, `stripe-api.prod`, `work.staging`)
 - Track secret metadata (key names, timestamps) via SQLite
 - Search contexts and secrets with glob patterns
-- Detect unexpected reads with local decoy contexts and `envsec trap log`
+- Catch whoever reads what they should not with decoy contexts, and get alerted on your desktop or through a webhook
 - Run commands with secret interpolation
 - Save and rerun commands with `cmd` (search, list, run, delete)
 - Export secrets to `.env` files (with generation tracking via `audit`)
@@ -193,10 +193,10 @@ envsec -c myapp.dev rename old.key existing.key --force
 envsec -c myapp.dev list
 ```
 
-### List contexts
+### List all contexts
 
 ```bash
-# Without --context, lists visible contexts with secret counts
+# Without --context, lists all available contexts with secret counts
 envsec list
 ```
 
@@ -210,21 +210,15 @@ envsec -c myapp.dev search "api.*"
 envsec search "myapp.*"
 ```
 
-### Detect unexpected reads with decoy contexts
+### Decoy contexts
 
-`trap add` creates an isolated, read-only context with synthetic values. Choose an unused name. Values live under a separate random account in the OS credential store. envsec never mixes a decoy into another context automatically.
+`trap add` creates a decoy: a context with synthetic credentials that nobody has a reason to read. When somebody does, envsec alerts you and hands out the fake value as if nothing happened.
 
 ```bash
-envsec trap add aws.prod-admin --template aws --visible
-envsec list                              # Includes aws.prod-admin like any other context
-envsec search 'aws.*'
-envsec -c aws.prod-admin list            # Only key names, no read alert
-envsec -c aws.prod-admin get aws.access.key.id > /dev/null
-envsec trap log                          # Look for a read event
-envsec --json trap log
-envsec trap test                         # Check delivery without reading a credential
-envsec trap list                         # Administrative alert
-envsec trap remove aws.prod-admin        # Retire this decoy, keep its history
+envsec trap add aws.prod-admin                 # Fake AWS key pair
+envsec trap add github.private --template github
+envsec trap add                                # Asks for the name, which keeps it out of the shell history
+envsec trap rm aws.prod-admin                  # Exact name only
 ```
 
 | Template        | Keys                                         |
@@ -234,15 +228,61 @@ envsec trap remove aws.prod-admin        # Retire this decoy, keep its history
 | `stripe`        | `stripe.secret.key`                          |
 | `postgres`      | `database.url`                               |
 
-**Discovery.** Hidden contexts stay out of ordinary CLI listings and searches, including JSON. Humans and automated clients see the same inventory. A program can read a hidden decoy if it knows its name. To make a decoy discoverable through ordinary `list` and `search` results, create it with `--visible`. The output uses the same fields and formatting as other contexts. Both modes stay out of context pickers, shell completions and `doctor`.
+**It looks like every other context.** A decoy shows up in `list`, `search`, shell completions and the TUI, and it can be changed, copied and deleted like the rest. No command tells you which contexts are decoys, so **write the names down**, for example in your password manager.
 
-**Alerts.** Reading a value through the CLI, SDK or TUI records a `read` event before returning the value. Listing keys is silent. Explicitly selecting a decoy for `env`, `run --inject`, `shell`, `share` or export will deliver synthetic values. Keep decoys out of application configs. Copy, move and rename can trigger a read before the write is rejected. envsec blocks writing an active decoy value back into this database. `rescue` preserves plaintext on a context conflict.
+**What raises an alert.** Reading a value (`get`, `env`, `run`, `shell`, `share`, `copy`, the SDK, the TUI…), overwriting or deleting it, and `trap rm`, also when the name is not a decoy. Listing keys and `doctor` do not. A decoy that is copied, moved or renamed stays a decoy. Once a decoy has been read, the alerts name it: replace it with a new one.
 
-**History.** The selected database keeps the last 500 events, including `admin` for add, list and remove and `test` for delivery checks. Events include UTC time, operation, target, working directory, PID, PPID and, where available, executable names. They exclude values and command arguments. Desktop alerts are best effort via macOS notifications, Linux `notify-send` or Windows PowerShell. macOS and Linux also try the system logger. Closely spaced reads can share a desktop alert. An accepted request does not confirm that the OS displayed a banner.
+**Choose an unused name** and keep it out of `ENVSEC_CONTEXT`, application configs and SDK context lists: your own reads raise the alert too.
 
-**Optional AWS canary.** To supply an existing canary pair, pipe a JSON object containing only `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` into `envsec trap add aws.canary --template aws --stdin`. Use only dedicated canary credentials. envsec checks the format locally and cannot distinguish real keys. The provider handles any remote use alerts. Generated templates work entirely offline.
+**AWS canary.** To use an AWS canary pair you already have, pipe it as JSON. envsec only checks the format and cannot tell a real key from a canary, so never use real credentials. The provider alerts you when the pair is used, wherever it was stolen from.
 
-**Limits.** The SQLite database contains decoy names, fingerprints and history. A process running as you can identify traps or alter logs. Direct credential-store access and file copies produce no local alert. A read event alone does not establish malicious intent. Retire decoys before deleting their database.
+```bash
+envsec trap add aws.canary --stdin < canary.json   # {"AWS_ACCESS_KEY_ID": "…", "AWS_SECRET_ACCESS_KEY": "…"}
+```
+
+### Alerts
+
+```bash
+envsec alerts                      # Show the settings
+envsec alerts desktop window       # window (default) | banner | off
+envsec alerts webhook              # Asks for the URL without showing it
+envsec alerts webhook --remove
+envsec alerts scramble on          # Wrong values for real secrets once a decoy is read
+envsec alerts restore              # Return the real values again
+envsec alerts test                 # Try every channel
+envsec alerts log                  # Last 500 alerts, newest first
+```
+
+| Channel | Default | Who can erase it |
+| --- | --- | --- |
+| Desktop | A window that stays until you close it. On Linux, a critical `notify-send` notification | Not a record |
+| Webhook | Not set | Depends on the service. Prefer one that can only post |
+| System log (macOS, Linux) | Always on | root |
+| `envsec alerts log` | Always on | Any process running as you |
+
+Accesses to the same decoy within a minute share one desktop alert and one webhook message. Both logs record each of them.
+
+**Webhook.** envsec posts `{"text": "…"}`, the format of Slack incoming webhooks, over HTTPS. The message holds the computer name, time, operation, context and key. It never holds values, directories or process names. The read waits for the webhook, for 3 seconds at most. This is the only copy that malware on your computer cannot take back.
+
+**Settings** are kept in the OS credential store. Every change is announced on the current channels before it applies. If the settings are missing or unreadable, the local alerts stay on.
+
+**System log.** An entry that is here but not in `envsec alerts log` means somebody edited the log. macOS may keep these entries for little more than a day.
+
+```bash
+/usr/bin/log show --last 1d --predicate 'process == "logger" AND eventMessage BEGINSWITH "envsec"'   # macOS
+journalctl -t envsec                                                                        # Linux
+```
+
+**Scramble real secrets.** With `envsec alerts scramble on`, reading a decoy also changes what envsec returns for every other secret in the same database: wrong values that look right. Nothing stored changes.
+
+```bash
+envsec alerts scramble on     # off by default
+envsec alerts restore         # Return the real values again, after a confirmation
+```
+
+It applies to the CLI, the SDK and the TUI, so **your own apps get wrong values too** until you run `restore`. While it is on, do not import back a file written by `env-file`: it holds the wrong values. Copy, move and rename keep the real ones. Secrets read before the decoy, or directly from the OS credential store, are not protected.
+
+**Limits.** Decoys detect reads, and block nothing unless scrambling is on. Only access through envsec raises a local alert: a program that reads the OS credential store directly, or copies files, does not. A program that has read a value that way can also check it against the database to learn whether it is a decoy. A process running as you can edit the credential store, the settings and `envsec alerts log`.
 
 ### Move secrets between contexts
 

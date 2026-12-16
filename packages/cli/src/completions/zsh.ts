@@ -80,7 +80,8 @@ _envsec() {
                 'shell:Spawn shell with secrets'
                 'tui:Interactive terminal UI'
                 'doctor:Run health checks'
-                'trap:Manage local decoy contexts'
+                'trap:Create and remove decoy contexts'
+                'alerts:Show and change how envsec alerts you'
             )
             _describe 'subcommand' subcommands
             ;;
@@ -109,9 +110,13 @@ _envsec() {
                 list)
                     ;;
                 trap)
-                    _arguments '1:action:(add list log remove test)' '2:name:' \\
+                    _arguments '1:action:(add rm)' '2:name:' \\
                         '--template[Decoy template]:template:(aws github stripe postgres)' \\
-                        '--visible[Show in CLI listings]' '--stdin[Read AWS canary JSON]'
+                        '--stdin[Read AWS canary JSON]'
+                    ;;
+                alerts)
+                    _arguments '1:action:(desktop webhook scramble restore test log)' '2:mode:(window banner on off)' \\
+                        '--remove[Remove the webhook]'
                     ;;
                 run)
                     _arguments \\

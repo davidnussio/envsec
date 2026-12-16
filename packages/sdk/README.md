@@ -28,7 +28,7 @@ await loadSecrets({ context: "myapp.prod", inject: true });
 
 ## Decoy contexts
 
-The SDK uses the same local decoy registry as the CLI when both use the same SQLite database. Explicit reads through `get`, `require`, `loadAll`, `loadSecrets` or injection return the synthetic values and generate local read alerts. Keep decoys out of application context arrays, since later contexts can override earlier keys. Use `envsec trap log` to review events. Writes and deletes against decoy contexts are rejected.
+A context created with `envsec trap add` is a decoy. The SDK reads it like any other: you get the synthetic values, and envsec alerts the user. Keep decoys out of your context lists, since later contexts override the keys of earlier ones. If scrambling is on and a decoy was read, the SDK returns wrong values for real secrets too, until `envsec alerts restore`. Review alerts with `envsec alerts log`.
 
 ## APIs
 

@@ -4,6 +4,7 @@ import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 
 import { Effect, Layer, Schema } from "effect";
 
+import { randomTag } from "../domain/trap.js";
 import {
   CommandNotFoundError,
   MetadataStoreError,
@@ -13,10 +14,9 @@ import { DatabaseConfig, DEFAULT_DB_DIR } from "../services/database-config.js";
 import { MetadataStore } from "../services/metadata-store.js";
 import type {
   CommandMetadata,
-  ContextScope,
   SecretMetadata,
 } from "../services/metadata-store.js";
-import { initTraps, sqliteTraps } from "./sqlite-traps.js";
+import { initAlerts, sqliteAlerts } from "./sqlite-alerts.js";
 
 // ── Row schemas: rows read from SQLite are decoded, not cast ─────────
 
@@ -129,7 +129,7 @@ const initDb = async (dbPath: string): Promise<DatabaseSync> => {
     if (!cols.includes("expires_at")) {
       db.exec("ALTER TABLE secrets ADD COLUMN expires_at TEXT DEFAULT NULL");
     }
-    initTraps(db);
+    initAlerts(db);
     return db;
   } catch (error) {
     db.close();
@@ -183,20 +183,8 @@ const make = Effect.gen(function* make() {
   const execute = (sql: string, params: SQLInputValue[]): number =>
     Number(db.prepare(sql).run(...params).changes);
 
-  const contexts = (pattern: string, scope: ContextScope) =>
-    queryAll(
-      ContextCountRow,
-      `SELECT env, COUNT(*) AS count FROM (
-        SELECT env FROM secrets WHERE env GLOB ?
-        UNION ALL
-        SELECT env FROM trap_keys JOIN traps ON traps.context = trap_keys.env
-        WHERE env GLOB ? AND ? = 'cli' AND visible = 1
-      ) GROUP BY env ORDER BY env`,
-      [pattern, pattern, scope]
-    ).map((row) => ({ context: row.env, count: row.count }));
-
   return MetadataStore.of({
-    traps: sqliteTraps(db),
+    alerts: sqliteAlerts(db),
     beginBatch: Effect.fn("SqliteMetadataStore.beginBatch")(
       function* beginBatch() {
         if (batching) {
@@ -235,8 +223,7 @@ const make = Effect.gen(function* make() {
     }),
     get: Effect.fn("SqliteMetadataStore.get")(function* get(
       env: string,
-      key: string,
-      scope: "ordinary" | "all" = "ordinary"
+      key: string
     ) {
       const row = yield* Effect.try({
         catch: (error) =>
@@ -248,9 +235,7 @@ const make = Effect.gen(function* make() {
         try: (): SecretMetadata | null =>
           queryOne(
             SecretMetadataRow,
-            scope === "all"
-              ? "SELECT key, created_at, updated_at, expires_at FROM context_keys WHERE env = ? AND key = ?"
-              : "SELECT key, created_at, updated_at, expires_at FROM secrets WHERE env = ? AND key = ?",
+            "SELECT key, created_at, updated_at, expires_at FROM secrets WHERE env = ? AND key = ?",
             [env, key]
           ),
       });
@@ -299,7 +284,7 @@ const make = Effect.gen(function* make() {
         try: () =>
           queryAll(
             SecretListRow,
-            "SELECT key, updated_at, expires_at FROM context_keys WHERE env = ? ORDER BY key",
+            "SELECT key, updated_at, expires_at FROM secrets WHERE env = ? ORDER BY key",
             [env]
           ),
       });
@@ -346,7 +331,7 @@ const make = Effect.gen(function* make() {
       }
     ),
     listContexts: Effect.fn("SqliteMetadataStore.listContexts")(
-      function* listContexts(scope: ContextScope = "ordinary") {
+      function* listContexts() {
         return yield* Effect.try({
           catch: (error) =>
             new MetadataStoreError({
@@ -354,7 +339,11 @@ const make = Effect.gen(function* make() {
               message: `Failed to list contexts: ${error}`,
               operation: "listContexts",
             }),
-          try: () => contexts("*", scope),
+          try: () =>
+            queryAll(
+              ContextCountRow,
+              "SELECT env, COUNT(*) as count FROM secrets GROUP BY env ORDER BY env"
+            ).map((row) => ({ context: row.env, count: row.count })),
         });
       }
     ),
@@ -481,7 +470,7 @@ const make = Effect.gen(function* make() {
         try: () =>
           queryAll(
             KeyRow,
-            "SELECT key FROM context_keys WHERE env = ? AND key GLOB ?",
+            "SELECT key FROM secrets WHERE env = ? AND key GLOB ?",
             [env, pattern]
           ),
       });
@@ -520,10 +509,7 @@ const make = Effect.gen(function* make() {
       }
     ),
     searchContexts: Effect.fn("SqliteMetadataStore.searchContexts")(
-      function* searchContexts(
-        pattern: string,
-        scope: ContextScope = "ordinary"
-      ) {
+      function* searchContexts(pattern: string) {
         return yield* Effect.try({
           catch: (error) =>
             new MetadataStoreError({
@@ -531,7 +517,12 @@ const make = Effect.gen(function* make() {
               message: `Failed to search contexts for ${pattern}: ${error}`,
               operation: "searchContexts",
             }),
-          try: () => contexts(pattern, scope),
+          try: () =>
+            queryAll(
+              ContextCountRow,
+              "SELECT env, COUNT(*) as count FROM secrets WHERE env GLOB ? GROUP BY env ORDER BY env",
+              [pattern]
+            ).map((row) => ({ context: row.env, count: row.count })),
         });
       }
     ),
@@ -556,7 +547,8 @@ const make = Effect.gen(function* make() {
     upsert: Effect.fn("SqliteMetadataStore.upsert")(function* upsert(
       env: string,
       key: string,
-      expiresAt?: string | null
+      expiresAt?: string | null,
+      tag: string = randomTag()
     ) {
       yield* Effect.try({
         catch: (error) =>
@@ -567,8 +559,8 @@ const make = Effect.gen(function* make() {
           }),
         try: () => {
           execute(
-            "INSERT INTO secrets (env, key, type, expires_at) VALUES (?, ?, 'string', ?) ON CONFLICT(env, key) DO UPDATE SET updated_at = datetime('now'), expires_at = ?",
-            [env, key, expiresAt ?? null, expiresAt ?? null]
+            "INSERT INTO secrets (env, key, type, expires_at, tag) VALUES (?, ?, 'string', ?, ?) ON CONFLICT(env, key) DO UPDATE SET updated_at = datetime('now'), expires_at = excluded.expires_at, tag = excluded.tag",
+            [env, key, expiresAt ?? null, tag]
           );
         },
       });

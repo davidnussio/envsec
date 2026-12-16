@@ -1130,22 +1130,21 @@ foreach ($ctx in @("e2e-rescue-app.dev", "e2e-rescue-app.prod", "e2e-rescue-bom.
 
 if ($env:ENVSEC_E2E_ISOLATED -eq "1") {
     $lure = "e2e-decoy.dev"
-    Assert-Contains "trap: armed" "hidden" (Run-Ok @("trap","add",$lure,"--template","aws"))
-    Assert-NotContains "trap: hidden" $lure (Run-Ok @("--json","list"))
-    Assert-NotContains "trap: hidden in search" $lure (Run-Ok @("search","e2e-*"))
-    Assert-NotContains "list: no alternate inventory" "--all" (Run-Ok @("list","--help"))
-    Assert-NotContains "search: no alternate inventory" "--all" (Run-Ok @("search","--help"))
-    Assert-Contains "trap: admin listing" $lure (Run-Ok @("trap","list"))
-    Assert-NotContains "trap: completion" $lure (Run-Ok @("__complete","contexts"))
-    Assert-NotContains "trap: no false positives" '"kind":"read"' (Run-Ok @("--json","trap","log"))
+    Assert-Contains "trap: armed" "is armed" (Run-Ok @("trap","add",$lure,"--template","aws"))
+    Assert-Contains "trap: listed" $lure (Run-Ok @("--json","list"))
+    Assert-Contains "trap: found by search" $lure (Run-Ok @("search","e2e-*"))
+    Assert-Contains "trap: completed" $lure (Run-Ok @("__complete","contexts"))
+    Assert-Eq "trap: browsing is silent" "[]" (Run-Ok @("--json","alerts","log"))
     $value = Run-Ok @("-c",$lure,"get","-q","aws.access.key.id")
     Assert-Contains "trap: synthetic value" "AKIA" $value
-    Assert-Contains "trap: test event" "Test event recorded" (Run-Ok @("trap","test"))
-    $events = Run-Ok @("--json","trap","log")
-    Assert-Contains "trap: logged get" '"operation":"get"' $events
-    Assert-NotContains "trap: no value in log" $value $events
-    Assert-Contains "trap: remove" "Removed decoy" (Run-Ok @("trap","remove",$lure))
-    Assert-Eq "trap: retired" "[]" (Run-Ok @("--json","-c",$lure,"list"))
+    $events = Run-Ok @("--json","alerts","log")
+    Assert-Contains "alerts log: get" '"operation":"get"' $events
+    Assert-NotContains "alerts log: no values" $value $events
+    Assert-Contains "trap rm: removed" "removed" (Run-Ok @("trap","rm",$lure))
+    Assert-Eq "trap rm: gone" "[]" (Run-Ok @("--json","-c",$lure,"list"))
+    Assert-Contains "alerts: defaults" '"desktop":"window"' (Run-Ok @("--json","alerts"))
+    Assert-Contains "alerts desktop" "banner" (Run-Ok @("alerts","desktop","banner"))
+    Assert-Contains "alerts test" '"desktop":"sent"' (Run-Ok @("--json","alerts","test"))
 }
 
 # ─── 22. CLEANUP & VERIFY ────────────────────────────────────────────────────
