@@ -349,8 +349,7 @@ const checkOrphanedSecrets = Effect.fn("checkOrphanedSecrets")(
         )
       );
       for (const s of secrets) {
-        const result = yield* SecretStore.get(ctx.context, s.key).pipe(
-          Effect.map(() => true),
+        const result = yield* SecretStore.isStored(ctx.context, s.key).pipe(
           Effect.catch(() => Effect.succeed(false))
         );
         if (!result) {

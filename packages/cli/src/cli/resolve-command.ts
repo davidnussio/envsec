@@ -23,7 +23,7 @@ export const resolveCommand = Effect.fn("resolveCommand")(
   function* resolveCommand(
     cmd: string,
     ctx: string,
-    options?: { quiet?: boolean }
+    options?: { operation?: "cmd run"; quiet?: boolean }
   ) {
     const placeholders = [...cmd.matchAll(placeholderPattern)];
 
@@ -41,7 +41,11 @@ export const resolveCommand = Effect.fn("resolveCommand")(
         continue;
       }
 
-      const result = yield* SecretStore.get(ctx, key).pipe(
+      const result = yield* SecretStore.get(
+        ctx,
+        key,
+        options?.operation ?? "run"
+      ).pipe(
         Effect.map((value) => ({ found: true as const, value: String(value) })),
         Effect.catchTag("SecretNotFoundError", (e: SecretNotFoundError) =>
           Effect.succeed({ found: false as const, key: e.key })

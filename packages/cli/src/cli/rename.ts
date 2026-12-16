@@ -29,7 +29,7 @@ export const renameCommand = Command.make(
         return;
       }
 
-      const value = yield* SecretStore.get(ctx, oldKey);
+      const value = yield* SecretStore.get(ctx, oldKey, "rename");
       const meta = yield* SecretStore.getMetadata(ctx, oldKey);
 
       if (!force) {

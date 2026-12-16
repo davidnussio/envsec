@@ -1128,6 +1128,25 @@ foreach ($ctx in @("e2e-rescue-app.dev", "e2e-rescue-app.prod", "e2e-rescue-bom.
     Run-Ok @("-c", $ctx, "delete", "--all", "-y") | Out-Null
 }
 
+if ($env:ENVSEC_E2E_ISOLATED -eq "1") {
+    $lure = "e2e-decoy.dev"
+    Assert-Contains "trap: armed" "is armed" (Run-Ok @("trap","add",$lure,"--template","aws"))
+    Assert-Contains "trap: listed" $lure (Run-Ok @("--json","list"))
+    Assert-Contains "trap: found by search" $lure (Run-Ok @("search","e2e-*"))
+    Assert-Contains "trap: completed" $lure (Run-Ok @("__complete","contexts"))
+    Assert-Eq "trap: browsing is silent" "[]" (Run-Ok @("--json","alerts","log"))
+    $value = Run-Ok @("-c",$lure,"get","-q","aws.access.key.id")
+    Assert-Contains "trap: synthetic value" "AKIA" $value
+    $events = Run-Ok @("--json","alerts","log")
+    Assert-Contains "alerts log: get" '"operation":"get"' $events
+    Assert-NotContains "alerts log: no values" $value $events
+    Assert-Contains "trap rm: removed" "removed" (Run-Ok @("trap","rm",$lure))
+    Assert-Eq "trap rm: gone" "[]" (Run-Ok @("--json","-c",$lure,"list"))
+    Assert-Contains "alerts: defaults" '"desktop":"window"' (Run-Ok @("--json","alerts"))
+    Assert-Contains "alerts desktop" "banner" (Run-Ok @("alerts","desktop","banner"))
+    Assert-Contains "alerts test" '"desktop":"sent"' (Run-Ok @("--json","alerts","test"))
+}
+
 # ─── 22. CLEANUP & VERIFY ────────────────────────────────────────────────────
 Write-Host ""
 Write-Host "── 22. CLEANUP ──"

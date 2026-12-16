@@ -109,6 +109,14 @@ const ThreatModelPost = () => (
       <Mono>packages/core/src/domain/secret-key.ts</Mono>). There is no
       authorization between contexts.
     </P>
+    <P>
+      Since envsec 1.3.0 you can at least find out. A{" "}
+      <Link className={LINK_CLASS} href="/blog/fake-secrets-that-alert-you">
+        decoy context
+      </Link>{" "}
+      alerts you when something reads it through envsec. It doesn&apos;t see a
+      process that calls <Mono>security</Mono> directly.
+    </P>
 
     <H3>Environment variables are not a vault</H3>
     <P>
@@ -205,11 +213,12 @@ const ThreatModelPost = () => (
       <Mono>~/.envsec/store.sqlite</Mono> holds context names, key names,
       creation and update times, expiry dates, saved command templates and the
       paths of <Mono>.env</Mono> files you exported. No values, but enough to
-      tell someone which services you use and where to look. A completion cache
-      next to it lists contexts and keys too. envsec creates the directory with
-      mode <Mono>0700</Mono> and both files with <Mono>0600</Mono>, and resets
-      the permissions of the database file and of <Mono>~/.envsec</Mono> every
-      time it opens them (
+      tell someone which services you use and where to look. Since 1.3.0 it also
+      keeps the last 500 decoy alerts, with directories and process names. A
+      completion cache next to it lists contexts and keys too. envsec creates
+      the directory with mode <Mono>0700</Mono> and both files with{" "}
+      <Mono>0600</Mono>, and resets the permissions of the database file and of{" "}
+      <Mono>~/.envsec</Mono> every time it opens them (
       <Mono>packages/core/src/implementations/sqlite-metadata-store.ts</Mono>
       ). That keeps other local users out. It does nothing against processes
       running as you, or a backup tool that copies your home directory.

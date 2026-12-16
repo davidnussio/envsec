@@ -137,7 +137,7 @@ const makeTransferCommand = ({ action, done, removeSource, verb }: Transfer) =>
         yield* SecretStore.withBatch(
           Effect.gen(function* transferKeys() {
             for (const key of keys) {
-              const value = yield* SecretStore.get(sourceCtx, key);
+              const value = yield* SecretStore.get(sourceCtx, key, action);
               const meta = yield* SecretStore.getMetadata(sourceCtx, key);
               yield* SecretStore.set(to, key, value, meta.expires_at);
               if (removeSource) {

@@ -828,6 +828,182 @@ envsec -c myapp.dev audit --json`}
       />
     </Section>
 
+    <Section id="trap">
+      <H2>envsec trap</H2>
+      <P>
+        Create a decoy: a context with fake credentials that nobody has a reason
+        to read. When somebody reads it, envsec returns the fake value as if
+        nothing had happened and{" "}
+        <a
+          className="text-emerald-400 underline underline-offset-2 hover:text-emerald-300"
+          href="#alerts"
+        >
+          alerts you
+        </a>
+        .
+      </P>
+      <H3>trap add</H3>
+      <OptionsList
+        options={[
+          {
+            description:
+              "Name of the decoy context. It must be unused. Omit it to be asked, which keeps it out of your shell history",
+            name: "<name>",
+          },
+          {
+            description:
+              "Kind of fake credentials: aws (default), github, stripe or postgres",
+            name: "--template",
+          },
+          {
+            description:
+              "Read an AWS canary pair as JSON from stdin instead of generating one",
+            name: "--stdin",
+          },
+        ]}
+      />
+      <TerminalBlock
+        code={`# Fake AWS key pair
+envsec trap add aws.prod-admin
+
+# Fake GitHub token
+envsec trap add github.private --template github
+
+# Asks for the name
+envsec trap add
+
+# Import an AWS canary pair: {"AWS_ACCESS_KEY_ID": "…", "AWS_SECRET_ACCESS_KEY": "…"}
+envsec trap add aws.canary --stdin < canary.json`}
+      />
+      <P>
+        Write the name down, for example in your password manager. A decoy looks
+        like any other context in <Mono>list</Mono>, <Mono>search</Mono>, shell
+        completions and the TUI, and no command tells you which contexts are
+        decoys.
+      </P>
+      <H3>trap rm</H3>
+      <P>
+        Remove a decoy by its exact name. This always raises an alert. If the
+        name is not a decoy, nothing is deleted and you get an alert too.
+      </P>
+      <TerminalBlock code="envsec trap rm aws.prod-admin" />
+      <H3>What raises an alert</H3>
+      <ul className="text-muted-foreground mb-4 list-inside list-disc space-y-1">
+        <li>
+          Reading a decoy value through the CLI, the SDK or the TUI:{" "}
+          <Mono>get</Mono>, <Mono>run</Mono>, <Mono>env</Mono>,{" "}
+          <Mono>shell</Mono>, <Mono>copy</Mono> and so on. Your own reads count
+          too.
+        </li>
+        <li>Overwriting or deleting a decoy.</li>
+        <li>
+          Not listing its keys, and not <Mono>envsec doctor</Mono>.
+        </li>
+      </ul>
+      <P>
+        Keep decoys out of <Mono>ENVSEC_CONTEXT</Mono>, application settings and
+        SDK context lists. After a decoy has been read, its name is in the
+        alerts: replace it with a new one. With <Mono>--stdin</Mono>, envsec
+        only checks the format and cannot tell a real key from a canary, so
+        never pass real credentials.
+      </P>
+    </Section>
+
+    <Section id="alerts">
+      <H2>envsec alerts</H2>
+      <P>
+        Show and change how envsec tells you that a decoy was touched. Without a
+        subcommand, it prints the current settings.
+      </P>
+      <OptionsList
+        options={[
+          {
+            description:
+              "window (default) stays until you close it, banner disappears by itself, off shows nothing",
+            name: "desktop",
+          },
+          {
+            description:
+              "Ask for an HTTPS URL without showing it, and post alerts there. --remove stops it",
+            name: "webhook",
+          },
+          {
+            description:
+              "on or off (default): return wrong values for real secrets once a decoy is read",
+            name: "scramble",
+          },
+          {
+            description: "Return the real values again, after a confirmation",
+            name: "restore",
+          },
+          { description: "Send a test alert to every channel", name: "test" },
+          {
+            description: "Show the last 500 alerts, newest first",
+            name: "log",
+          },
+        ]}
+      />
+      <TerminalBlock
+        code={`# Show the settings
+envsec alerts
+
+# Choose how alerts appear on this computer
+envsec alerts desktop banner
+
+# Also send them to a webhook, then check every channel
+envsec alerts webhook
+envsec alerts test
+
+# See what happened
+envsec alerts log`}
+      />
+      <H3>Where alerts go</H3>
+      <ul className="text-muted-foreground mb-4 list-inside list-disc space-y-1">
+        <li>
+          <Mono>Desktop</Mono>: a window or a banner. Linux needs{" "}
+          <Mono>notify-send</Mono> and a desktop session.
+        </li>
+        <li>
+          <Mono>Webhook</Mono>: a JSON body with a <Mono>text</Mono> field, the
+          format of Slack incoming webhooks. It holds the computer name, time,
+          operation, context and key, never values, directories or process
+          names.
+        </li>
+        <li>
+          <Mono>System log</Mono>: always on for macOS and Linux, where only
+          root can change it. Not available on Windows.
+        </li>
+        <li>
+          <Mono>envsec alerts log</Mono>: always on, with the directory and up
+          to five parent processes. Any process running as you can edit it.
+        </li>
+      </ul>
+      <P>
+        Accesses to the same decoy within a minute share one desktop alert and
+        one webhook message; both logs record each of them. A change to the
+        settings is announced on the current channels before it applies.
+      </P>
+      <H3>alerts scramble</H3>
+      <P>
+        With <Mono>scramble on</Mono>, reading a decoy also changes what envsec
+        returns for every other secret in the same database: wrong values in the
+        same format. The stored secrets do not change. This applies to the CLI,
+        the SDK and the TUI, so your own apps get wrong values too until you run{" "}
+        <Mono>envsec alerts restore</Mono>.
+      </P>
+      <TerminalBlock
+        code={`envsec alerts scramble on
+
+# When you are safe
+envsec alerts restore`}
+      />
+      <P>
+        While secrets are scrambled, do not import back a file written by{" "}
+        <Mono>env-file</Mono>: it holds the wrong values. <Mono>copy</Mono>,{" "}
+        <Mono>move</Mono> and <Mono>rename</Mono> keep the real ones.
+      </P>
+    </Section>
+
     <Section id="secret">
       <H2>envsec secret</H2>
       <P>
@@ -1002,7 +1178,7 @@ envsec -c myapp.dev tui`}
     <Section id="tui-views">
       <H2>Views &amp; Screens</H2>
       <P>
-        The main menu provides access to eight screens, each covering a core
+        The main menu provides access to nine screens, each covering a core
         envsec workflow.
       </P>
       <H3>Contexts</H3>
@@ -1042,6 +1218,14 @@ envsec -c myapp.dev tui`}
         status with time distance. Also lists tracked <Mono>.env</Mono> file
         exports and cleans up stale records for files that no longer exist on
         disk.
+      </P>
+      <H3>Alerts</H3>
+      <P>
+        Shows and changes the alert settings: <Mono>d</Mono> for the desktop
+        alert, <Mono>w</Mono> to set the webhook and <Mono>x</Mono> to remove
+        it, <Mono>s</Mono> to turn scrambling on or off. Press <Mono>t</Mono> to
+        send a test, <Mono>l</Mono> for the log, and <Mono>r</Mono> to return
+        the real values when secrets are scrambled.
       </P>
       <H3>Import .env</H3>
       <P>
@@ -1117,6 +1301,20 @@ envsec -c myapp.dev tui`}
                 <Mono>r</Mono>
               </td>
               <td className="py-2">Reveal secret value (detail view)</td>
+            </tr>
+            <tr className="border-b border-white/5">
+              <td className="py-2 pr-4">
+                <Mono>d / w / x / s</Mono>
+              </td>
+              <td className="py-2">
+                Change desktop, webhook or scramble (alerts view)
+              </td>
+            </tr>
+            <tr className="border-b border-white/5">
+              <td className="py-2 pr-4">
+                <Mono>t / l / r</Mono>
+              </td>
+              <td className="py-2">Test, log, restore (alerts view)</td>
             </tr>
             <tr className="border-b border-white/5">
               <td className="py-2 pr-4">
@@ -1459,6 +1657,13 @@ await client.close()`}
         permissions and the SQLite database with 0600, limiting access to the
         owning user.
       </P>
+      <P>
+        Decoy contexts (<Mono>envsec trap</Mono>) tell you when somebody goes
+        through your secrets with envsec. Decoys and real secrets are stored the
+        same way: each row in the database has a 32-byte tag that is random for
+        a real secret and derived from the value for a decoy, so telling them
+        apart takes the value itself.
+      </P>
     </Section>
 
     <Section id="limitations">
@@ -1466,7 +1671,8 @@ await client.close()`}
       <ul className="text-muted-foreground list-inside list-disc space-y-3">
         <li>
           The SQLite database stores key names, context names, and timestamps —
-          never secret values, but enough to reveal what secrets exist.
+          never secret values, but enough to reveal what secrets exist. It also
+          keeps the alert log.
         </li>
         <li>
           The <Mono>env-file</Mono> command writes secret values to a .env file
@@ -1483,6 +1689,16 @@ await client.close()`}
         <li>
           On Linux, envsec depends on an active D-Bus session and a keyring
           daemon.
+        </li>
+        <li>
+          Decoys only notice reads that go through envsec. A program that reads
+          the OS credential store directly raises no alert, and with the value
+          it can check whether a secret is a decoy.
+        </li>
+        <li>
+          Decoys block nothing by themselves. Scrambling does not protect what
+          was read before the decoy, and a process running as you can change the
+          alert settings.
         </li>
       </ul>
     </Section>

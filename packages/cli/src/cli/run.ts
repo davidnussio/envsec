@@ -63,7 +63,7 @@ export const runCommand = Command.make(
       const resolved = yield* resolveCommand(cmd, ctx);
 
       const injectedEnv = inject
-        ? yield* fetchContextSecrets(ctx)
+        ? yield* fetchContextSecrets(ctx, "run")
         : ({} as Record<string, string>);
 
       yield* executeCommand(resolved, injectedEnv);

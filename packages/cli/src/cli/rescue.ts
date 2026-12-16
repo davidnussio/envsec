@@ -240,7 +240,7 @@ const syncSecret = (
 ) =>
   Effect.gen(function* storeSecret() {
     if (options.exists) {
-      const current = yield* SecretStore.get(context, key).pipe(
+      const current = yield* SecretStore.get(context, key, "rescue").pipe(
         Effect.orElseSucceed(() => null)
       );
       if (current === value) {
@@ -347,7 +347,7 @@ const verifyInKeychain = (file: RescueFile) =>
   Effect.forEach(
     file.entries,
     (entry) =>
-      SecretStore.get(file.context, entry.key).pipe(
+      SecretStore.get(file.context, entry.key, "rescue").pipe(
         Effect.map((stored) => stored === entry.value),
         Effect.orElseSucceed(() => false)
       ),

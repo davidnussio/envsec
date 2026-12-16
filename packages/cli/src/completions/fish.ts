@@ -67,7 +67,7 @@ function __envsec_command
         switch $arg
             case -c --context --db --completions
                 set skip_value 1
-            case add get delete del search list run env env-file load rescue cmd audit share rename move copy secret shell tui doctor
+            case add get delete del search list run env env-file load rescue cmd audit share rename move copy secret shell tui doctor trap alerts
                 echo $arg
                 return 0
         end
@@ -231,6 +231,19 @@ complete -c envsec -n '__envsec_using_command secret' -l show -d 'Also print the
 complete -c envsec -n '__envsec_using_command shell' -l shell -s s -x -a 'bash zsh fish powershell' -d 'Shell to spawn'
 complete -c envsec -n '__envsec_using_command shell' -l no-inherit -d 'Do not inherit parent env'
 complete -c envsec -n '__envsec_using_command shell' -l quiet -s q -d 'Suppress banner'
+
+# trap: the name is never suggested, \`trap rm\` with a wrong one raises an alert
+complete -c envsec -n __envsec_needs_command -a trap -d 'Create and remove decoy contexts'
+complete -c envsec -n '__envsec_using_command trap; and not __fish_seen_subcommand_from add rm' -f -a 'add rm'
+complete -c envsec -n '__envsec_using_command trap; and __fish_seen_subcommand_from add' -l template -x -a 'aws github stripe postgres'
+complete -c envsec -n '__envsec_using_command trap; and __fish_seen_subcommand_from add' -l stdin -d 'Read AWS canary JSON'
+
+# alerts
+complete -c envsec -n __envsec_needs_command -a alerts -d 'Show and change how envsec alerts you'
+complete -c envsec -n '__envsec_using_command alerts; and not __fish_seen_subcommand_from desktop webhook scramble restore test log' -f -a 'desktop webhook scramble restore test log'
+complete -c envsec -n '__envsec_using_command alerts; and __fish_seen_subcommand_from desktop' -f -a 'window banner off'
+complete -c envsec -n '__envsec_using_command alerts; and __fish_seen_subcommand_from scramble' -f -a 'on off'
+complete -c envsec -n '__envsec_using_command alerts; and __fish_seen_subcommand_from webhook' -l remove -d 'Remove the webhook'
 
 # cmd subcommands
 complete -c envsec -n '__envsec_using_command cmd; and __envsec_cmd_needs_sub' -a run -d 'Run a saved command'

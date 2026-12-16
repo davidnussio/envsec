@@ -15,6 +15,7 @@ Secure environment secrets management using native OS credential stores.
 - Organize secrets by context (e.g. `myapp.dev`, `stripe-api.prod`, `work.staging`)
 - Track secret metadata (key names, timestamps) via SQLite
 - Search contexts and secrets with glob patterns
+- Catch whoever reads what they should not with decoy contexts, and get alerted on your desktop or through a webhook
 - Run commands with secret interpolation
 - Save and rerun commands with `cmd` (search, list, run, delete)
 - Export secrets to `.env` files (with generation tracking via `audit`)
@@ -278,6 +279,82 @@ envsec -c myapp.dev search "api.*"
 # Search contexts by pattern (without --context)
 envsec search "myapp.*"
 ```
+
+### Decoy contexts
+
+`trap add` creates a decoy: a context with synthetic credentials that nobody has a reason to read. When somebody does, envsec alerts you and hands out the fake value as if nothing happened.
+
+```bash
+envsec trap add aws.prod-admin                 # Fake AWS key pair
+envsec trap add github.private --template github
+envsec trap add                                # Asks for the name, which keeps it out of the shell history
+envsec trap rm aws.prod-admin                  # Exact name only
+```
+
+| Template        | Keys                                         |
+| --------------- | -------------------------------------------- |
+| `aws` (default) | `aws.access.key.id`, `aws.secret.access.key` |
+| `github`        | `github.token`                               |
+| `stripe`        | `stripe.secret.key`                          |
+| `postgres`      | `database.url`                               |
+
+**It looks like every other context.** A decoy shows up in `list`, `search`, shell completions and the TUI, and it can be changed, copied and deleted like the rest. No command tells you which contexts are decoys, so **write the names down**, for example in your password manager.
+
+**What raises an alert.** Reading a value (`get`, `env`, `run`, `shell`, `share`, `copy`, the SDK, the TUI…), overwriting or deleting it, and `trap rm`, also when the name is not a decoy. Listing keys and `doctor` do not. A decoy that is copied, moved or renamed stays a decoy. Once a decoy has been read, the alerts name it: replace it with a new one.
+
+**Choose an unused name** and keep it out of `ENVSEC_CONTEXT`, application configs and SDK context lists: your own reads raise the alert too.
+
+**AWS canary.** To use an AWS canary pair you already have, pipe it as JSON. envsec only checks the format and cannot tell a real key from a canary, so never use real credentials. The provider alerts you when the pair is used, wherever it was stolen from.
+
+```bash
+envsec trap add aws.canary --stdin < canary.json   # {"AWS_ACCESS_KEY_ID": "…", "AWS_SECRET_ACCESS_KEY": "…"}
+```
+
+### Alerts
+
+```bash
+envsec alerts                      # Show the settings
+envsec alerts desktop window       # window (default) | banner | off
+envsec alerts webhook              # Asks for the URL without showing it
+envsec alerts webhook --remove
+envsec alerts scramble on          # Wrong values for real secrets once a decoy is read
+envsec alerts restore              # Return the real values again
+envsec alerts test                 # Try every channel
+envsec alerts log                  # Last 500 alerts, newest first
+```
+
+| Channel | Default | Who can erase it |
+| --- | --- | --- |
+| Desktop | A window that stays until you close it. On Linux, a critical `notify-send` notification | Not a record |
+| Webhook | Not set | Depends on the service. Prefer one that can only post |
+| System log (macOS, Linux) | Always on | root |
+| `envsec alerts log` | Always on | Any process running as you |
+
+Accesses to the same decoy within a minute share one desktop alert and one webhook message. Both logs record each of them.
+
+**Webhook.** envsec posts `{"text": "…"}`, the format of Slack incoming webhooks, over HTTPS. The message holds the computer name, time, operation, context and key. It never holds values, directories or process names. The read waits for the webhook, for 3 seconds at most. This is the only copy that malware on your computer cannot take back.
+
+**Settings** are kept in the OS credential store. Every change is announced on the current channels before it applies. If the settings are missing or unreadable, the local alerts stay on.
+
+**System log.** An entry that is here but not in `envsec alerts log` means somebody edited the log. macOS may keep these entries for little more than a day.
+
+```bash
+/usr/bin/log show --last 1d --predicate 'process == "logger" AND eventMessage BEGINSWITH "envsec"'   # macOS
+journalctl -t envsec                                                                        # Linux
+```
+
+**Scramble real secrets.** With `envsec alerts scramble on`, reading a decoy also changes what envsec returns for every other secret in the same database: wrong values that look right. Nothing stored changes.
+
+```bash
+envsec alerts scramble on     # off by default
+envsec alerts restore         # Return the real values again, after a confirmation
+```
+
+It applies to the CLI, the SDK and the TUI, so **your own apps get wrong values too** until you run `restore`. While it is on, do not import back a file written by `env-file`: it holds the wrong values. Copy, move and rename keep the real ones. Secrets read before the decoy, or directly from the OS credential store, are not protected.
+
+**Limits.** Decoys detect reads, and block nothing unless scrambling is on. Only access through envsec raises a local alert: a program that reads the OS credential store directly, or copies files, does not. A program that has read a value that way can also check it against the database to learn whether it is a decoy. A process running as you can edit the credential store, the settings and `envsec alerts log`.
+
+[Italian tutorial and isolated demo](docs/trap-tutorial.it.md)
 
 ### Move secrets between contexts
 
@@ -682,7 +759,7 @@ envsec tui
 envsec -c myapp.dev tui
 ```
 
-The TUI provides eight screens accessible from the main menu:
+The TUI provides nine screens accessible from the main menu:
 
 - **Contexts** — browse all contexts, set active context with `s`, clear context with `x`, view secret counts, delete entire contexts
 - **Secrets** — list secrets in a table, reveal values, add or delete secrets
@@ -690,6 +767,7 @@ The TUI provides eight screens accessible from the main menu:
 - **Search** — glob pattern search across secrets or contexts
 - **Saved Commands** — list, view, and delete saved command templates
 - **Audit** — check for expired/expiring secrets, review tracked `.env` file exports
+- **Alerts** — choose how envsec alerts you, send a test, read the log, restore scrambled secrets
 - **Import .env** — load secrets from a `.env` file into the current context
 - **Export .env** — export secrets to a `.env` file (tracked for audit)
 
@@ -848,8 +926,6 @@ We believe in being upfront about what envsec does not yet cover. These are real
 
 **Child processes inherit secrets.** Secrets injected by `run`, `cmd run` and `shell` are environment variables, so every process the child starts inherits them too.
 
-**`env-file` uses the default file mode.** The file is created with your umask (usually `0644`), so other local users may be able to read it. Restrict it with `chmod 600` if that matters.
-
 **Expiry is advisory.** `get`, `list` and `audit` warn about expired secrets, but envsec still returns and uses them. Rotate a secret yourself when it expires.
 
 **`share` trusts any matching key.** GPG is called with `--trust-model always`, so `share` encrypts to whatever key in your keyring matches `--encrypt-to` without checking its trust level. Verify the recipient's fingerprint before sharing.
@@ -962,7 +1038,7 @@ Then press TAB after `envsec -c ` to see your contexts, or after `envsec -c myap
 
 ### Running tests
 
-End-to-end integration tests cover the full CLI lifecycle (add, get, list, search, env-file, load, delete, run, cmd, audit, share, completions).
+End-to-end integration tests cover the full CLI lifecycle (add, get, list, search, env-file, load, delete, run, cmd, audit, share, decoys, alerts, completions).
 
 ```bash
 # Build first

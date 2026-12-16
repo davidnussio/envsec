@@ -52,7 +52,7 @@ export const envFileCommand = Command.make(
       const ctx = yield* requireContext;
       const output = Option.getOrElse(outputFlag, () => DEFAULT_OUTPUT[format]);
 
-      const { entries, skipped } = yield* readContextSecrets(ctx);
+      const { entries, skipped } = yield* readContextSecrets(ctx, "env-file");
 
       if (entries.length === 0 && skipped.length === 0) {
         yield* Console.log(

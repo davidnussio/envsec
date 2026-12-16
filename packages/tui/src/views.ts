@@ -7,6 +7,8 @@ import { existsSync, readFileSync } from "node:fs";
 import nodePath from "node:path";
 
 import {
+  describeAlert,
+  desktopModes,
   expiresAtFromNow,
   FileAccessError,
   findEnvNameCollisions,
@@ -17,7 +19,12 @@ import {
   toEnvName,
   writePrivateFile,
 } from "@envsec/core";
-import type { EnvFileExport, SecretMetadata } from "@envsec/core";
+import type {
+  AlertSettingsShape,
+  EnvFileExport,
+  LoadedAlertSettings,
+  SecretMetadata,
+} from "@envsec/core";
 import { Effect, Option } from "effect";
 
 import {
@@ -178,7 +185,7 @@ const revealSecretView = Effect.fn("tui.revealSecretView")(
       }
 
       if (k.name === "r") {
-        const value = yield* SecretStore.get(context, key).pipe(
+        const value = yield* SecretStore.get(context, key, "tui.reveal").pipe(
           Effect.catch((error) => Effect.succeed(`[error: ${error._tag}]`))
         );
         row += 1;
@@ -909,7 +916,9 @@ const exportView = Effect.fn("tui.exportView")(function* exportView(
   const lines: string[] = [];
   const unreadable: string[] = [];
   for (const item of secrets) {
-    const value = yield* SecretStore.get(context, item.key).pipe(Effect.option);
+    const value = yield* SecretStore.get(context, item.key, "tui.export").pipe(
+      Effect.option
+    );
     if (Option.isNone(value)) {
       unreadable.push(item.key);
       continue;
@@ -967,6 +976,208 @@ const exportView = Effect.fn("tui.exportView")(function* exportView(
   return "back" as ViewResult;
 });
 
+// ── Alerts View ─────────────────────────────────────────────────────
+
+interface Notice {
+  readonly text: string;
+  readonly type: "success" | "error" | "info";
+}
+
+const alertsLogView = Effect.fn("tui.alertsLogView")(function* alertsLogView() {
+  const { alerts } = yield* SecretStore;
+  const events = yield* alerts
+    .log()
+    .pipe(Effect.catch(() => Effect.succeed([])));
+  let selected = 0;
+
+  while (true) {
+    write(screen.clear);
+    const row = renderHeader(null, "Alerts Log") + 1;
+    if (events.length === 0) {
+      renderEmpty(row, "No alerts.");
+    } else {
+      renderTable(
+        [
+          { header: "TIME (UTC)", width: 19 },
+          { header: "ALERT", width: 80 },
+        ],
+        events.map((event) => [
+          event.at.slice(0, 19).replace("T", " "),
+          describeAlert(event),
+        ]),
+        selected,
+        row
+      );
+    }
+    renderFooter(["↑↓ navigate", "Esc back"]);
+
+    const key = yield* readKey;
+    if (key.name === "escape" || (key.ctrl && key.name === "c")) {
+      return;
+    }
+    if (events.length > 0 && key.name === "up") {
+      selected = (selected - 1 + events.length) % events.length;
+    }
+    if (events.length > 0 && key.name === "down") {
+      selected = (selected + 1) % events.length;
+    }
+  }
+});
+
+/** Apply the settings change bound to a key. Null when the key has none. */
+const changeAlerts = Effect.fn("tui.changeAlerts")(function* changeAlerts(
+  keyName: string,
+  settings: AlertSettingsShape,
+  row: number
+) {
+  const { alerts } = yield* SecretStore;
+  let change: ReturnType<typeof alerts.setDesktop> | null = null;
+
+  if (keyName === "d") {
+    const next = desktopModes.indexOf(settings.desktop) + 1;
+    change = alerts.setDesktop(
+      desktopModes[next % desktopModes.length] ?? "window"
+    );
+  } else if (keyName === "s") {
+    change = alerts.setScramble(!settings.scramble);
+  } else if (keyName === "x" && settings.webhook !== null) {
+    change = alerts.setWebhook(null);
+  } else if (keyName === "w") {
+    write(`${cursor.moveTo(row, 1)}${cursor.show}`);
+    const url = yield* readLine(` ${c.cyan("Webhook URL (https):")} `, {
+      mask: true,
+    });
+    write(cursor.hide);
+    if (url !== null && url.trim() !== "") {
+      change = alerts.setWebhook(url.trim());
+    }
+  }
+
+  if (change === null) {
+    return null;
+  }
+  return yield* change.pipe(
+    Effect.match({
+      onFailure: (error): Notice => ({ text: error.message, type: "error" }),
+      onSuccess: (): Notice => ({ text: "Saved", type: "success" }),
+    })
+  );
+});
+
+const confirmRestore = Effect.fn("tui.confirmRestore")(function* confirmRestore(
+  row: number
+) {
+  const { alerts } = yield* SecretStore;
+  renderMessage(
+    row,
+    "Whoever read the decoy may still be running. Return the real values? y/N",
+    "warning"
+  );
+  const key = yield* readKey;
+  if (key.name !== "y") {
+    return null;
+  }
+  return yield* alerts.restore().pipe(
+    Effect.match({
+      onFailure: (error): Notice => ({ text: error.message, type: "error" }),
+      onSuccess: (): Notice => ({
+        text: "Real values are returned again",
+        type: "success",
+      }),
+    })
+  );
+});
+
+const renderAlertSettings = (
+  { readable, settings }: LoadedAlertSettings,
+  isScrambling: boolean,
+  notice: Notice | null
+): number => {
+  const webhook = settings.webhook
+    ? c.cyan(new URL(settings.webhook).host)
+    : c.dim("not set");
+  const systemLog =
+    process.platform === "win32" ? "not available on Windows" : "always on";
+
+  write(screen.clear);
+  let row = renderHeader(null, "Alerts") + 1;
+  for (const line of [
+    `${c.bold("Desktop:")}     ${c.cyan(settings.desktop)}`,
+    `${c.bold("Webhook:")}     ${webhook}`,
+    `${c.bold("Scramble:")}    ${settings.scramble ? c.cyan("on") : c.dim("off")} ${c.dim("(wrong values for real secrets once a decoy is read)")}`,
+    `${c.bold("System log:")}  ${c.dim(systemLog)}`,
+    `${c.bold("Alerts log:")}  ${c.dim("always on")}`,
+  ]) {
+    writeLine(row, ` ${line}`);
+    row += 1;
+  }
+  row += 1;
+  if (!readable) {
+    renderMessage(
+      row,
+      "The stored settings cannot be read: the defaults are in use",
+      "warning"
+    );
+    row += 1;
+  }
+  if (isScrambling) {
+    renderMessage(row, "Real secrets are returned scrambled", "warning");
+    row += 1;
+  }
+  if (notice) {
+    renderMessage(row, notice.text, notice.type);
+    row += 1;
+  }
+  renderFooter([
+    "d desktop",
+    "w webhook",
+    ...(settings.webhook ? ["x remove webhook"] : []),
+    "s scramble",
+    ...(isScrambling ? ["r restore"] : []),
+    "t test",
+    "l log",
+    "Esc back",
+    "q quit",
+  ]);
+  return row + 1;
+};
+
+const alertsView = Effect.fn("tui.alertsView")(function* alertsView() {
+  const { alerts } = yield* SecretStore;
+  let notice: Notice | null = null;
+
+  while (true) {
+    const loaded = yield* alerts.load();
+    const isScrambling = yield* alerts.scrambling().pipe(
+      Effect.map((state) => state !== null),
+      Effect.orElseSucceed(() => false)
+    );
+    const row = renderAlertSettings(loaded, isScrambling, notice);
+    const key = yield* readKey;
+
+    if (key.name === "q" || (key.ctrl && key.name === "c")) {
+      return "quit" as ViewResult;
+    }
+    if (key.name === "escape") {
+      return "back" as ViewResult;
+    }
+    if (key.name === "l") {
+      notice = null;
+      yield* alertsLogView();
+    } else if (key.name === "r" && isScrambling) {
+      notice = yield* confirmRestore(row);
+    } else if (key.name === "t") {
+      const sent = yield* alerts.test();
+      notice = {
+        text: `Desktop: ${sent.desktop}, webhook: ${sent.webhook}, system log: ${sent.systemLog}`,
+        type: "info",
+      };
+    } else {
+      notice = yield* changeAlerts(key.name, loaded.settings, row);
+    }
+  }
+});
+
 // ── Main Menu ───────────────────────────────────────────────────────
 
 const mainMenuItems = [
@@ -1005,6 +1216,12 @@ const mainMenuItems = [
     icon: icons.chart,
     key: "audit",
     label: "Audit",
+  },
+  {
+    hint: "Choose how envsec alerts you",
+    icon: icons.shield,
+    key: "alerts",
+    label: "Alerts",
   },
   {
     hint: "Load secrets from .env file",
@@ -1149,6 +1366,13 @@ export const mainMenuView = Effect.fn("tui.mainMenuView")(
           }
           case "audit": {
             const result = yield* auditView(ctx);
+            if (result === "quit") {
+              running = false;
+            }
+            break;
+          }
+          case "alerts": {
+            const result = yield* alertsView();
             if (result === "quit") {
               running = false;
             }

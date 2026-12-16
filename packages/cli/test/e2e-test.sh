@@ -1495,6 +1495,116 @@ run_ok -c "e2e-rescue-git.dev" delete --all -y >/dev/null || true
 run_ok -c "e2e-rescue-git.prod" delete --all -y >/dev/null || true
 run_ok -c "e2e-rescue-dup.dev" delete --all -y >/dev/null || true
 
+# Decoys and alerts use the isolated fixture: it logs deliveries to a file
+# instead of alerting whoever runs the tests.
+if [[ "$ENVSEC_E2E_ISOLATED" == "1" ]]; then
+  lure="e2e-decoy.dev"
+  export ENVSEC_E2E_ALERTS="$TMPDIR_TEST/alerts.jsonl"
+  : > "$ENVSEC_E2E_ALERTS"
+  alerts_sent() { cat "$ENVSEC_E2E_ALERTS"; }
+
+  out=$(run_ok trap add "$lure")
+  assert_contains "trap: armed" "is armed" "$out"
+  run_ok -c e2e-real.dev add aws.access.key.id -v real-value >/dev/null
+  assert_contains "trap: listed" "{\"context\":\"$lure\",\"count\":2}" "$(run_ok --json list)"
+  assert_contains "trap: found by search" "$lure" "$(run_ok search 'e2e-*')"
+  assert_contains "trap: completed" "$lure" "$(run_ok __complete contexts)"
+  assert_contains "trap: keys completed" "aws.access.key.id" "$(run_ok __complete keys "$lure")"
+  assert_contains "trap: cached like the others" "$lure" "$(cat "$TMPDIR_TEST/completions.cache")"
+  run_ok -c "$lure" env --unset >/dev/null
+  run_all doctor >/dev/null
+  assert_eq "trap: browsing and doctor are silent" "" "$(alerts_sent)"
+  assert_eq "trap: nothing logged yet" "[]" "$(run_ok --json alerts log)"
+  ec=0
+  run_ok trap list >/dev/null || ec=$?
+  assert_exit "trap: no inventory command" "1" "$ec"
+
+  # The same commands print the same text for a decoy and a real context.
+  for probe in "get missing" "delete missing -y" "rename missing other" "add new.key -v x" "delete new.key -y" "run --save --name probe ls"; do
+    # shellcheck disable=SC2086
+    real=$(run_all -c e2e-real.dev $probe)
+    # shellcheck disable=SC2086
+    fake=$(run_all -c "$lure" $probe)
+    assert_eq "trap: same answer to '$probe'" "${real//e2e-real.dev/CTX}" "${fake//$lure/CTX}"
+  done
+  run_ok cmd delete probe >/dev/null || true
+  assert_eq "trap: probes did not touch the decoy values" "" "$(alerts_sent)"
+
+  value=$(run_all -c "$lure" get -q aws.access.key.id)
+  assert_eq "trap: synthetic value" "20" "${#value}"
+  assert_contains "trap: window" '"channel":"desktop","context":"e2e-decoy.dev","detail":"window","kind":"read","operation":"get"' "$(alerts_sent)"
+  assert_contains "trap: env reads the same value" "$value" "$(run_ok -c "$lure" env)"
+  run_ok -c "$lure" run --inject 'test -n "$AWS_ACCESS_KEY_ID"'
+  assert_exit "trap: injection works" "0" "$?"
+  out=$(run_ok --json alerts log)
+  assert_contains "alerts log: env" '"operation":"env"' "$out"
+  assert_contains "alerts log: run" '"operation":"run"' "$out"
+  assert_not_contains "alerts log: no values" "$value" "$out"
+  assert_eq "trap: one window for reads close together" "1" "$(grep -c '"desktop"' "$ENVSEC_E2E_ALERTS")"
+
+  run_ok -c "$lure" move aws.access.key.id --to e2e-moved.dev >/dev/null
+  : > "$ENVSEC_E2E_ALERTS"
+  run_ok -c e2e-moved.dev get aws.access.key.id >/dev/null
+  assert_contains "trap: still a decoy after move" '"context":"e2e-moved.dev"' "$(alerts_sent)"
+
+  ec=0
+  out=$(run_all trap rm e2e-real.dev) || ec=$?
+  assert_exit "trap rm: wrong name fails" "1" "$ec"
+  assert_contains "trap rm: wrong name explained" "is not a decoy" "$out"
+  assert_contains "trap rm: wrong name alerts" '"kind":"miss","operation":"trap rm"' "$(alerts_sent)"
+  assert_eq "trap rm: real secret untouched" "real-value" "$(run_ok -c e2e-real.dev get -q aws.access.key.id)"
+  assert_contains "trap rm: name asked when omitted" "removed" "$(printf '%s\n' "$lure" | run_all trap rm)"
+  run_ok trap rm e2e-moved.dev >/dev/null
+  assert_not_contains "trap rm: gone" "$lure" "$(run_ok --json list)"
+  assert_contains "trap add: refuses a context in use" "already in use" "$(run_all trap add e2e-real.dev)"
+  run_ok -c e2e-real.dev delete --all -y >/dev/null
+
+  # Scrambling: off by default, so the reads above changed nothing.
+  real_ctx="e2e-scramble.dev"
+  run_ok -c "$real_ctx" add db.password -v "Sup3r-Secret!value" >/dev/null
+  run_ok trap add "$lure" >/dev/null
+  run_ok -c "$lure" get aws.access.key.id >/dev/null
+  assert_eq "scramble: off by default" "Sup3r-Secret!value" "$(run_ok -c "$real_ctx" get -q db.password)"
+  run_ok alerts scramble on >/dev/null
+  assert_eq "scramble: waits for a decoy read" "Sup3r-Secret!value" "$(run_ok -c "$real_ctx" get -q db.password)"
+  run_ok -c "$lure" get aws.access.key.id >/dev/null
+  wrong=$(run_ok -c "$real_ctx" get -q db.password)
+  assert_not_contains "scramble: real value withheld" "Sup3r-Secret!value" "$wrong"
+  assert_eq "scramble: same wrong value every time" "$wrong" "$(run_ok -c "$real_ctx" get -q db.password)"
+  assert_not_contains "scramble: env withheld too" "Sup3r-Secret!value" "$(run_ok -c "$real_ctx" env)"
+  run_ok -c "$real_ctx" move db.password --to e2e-scramble.moved >/dev/null
+  assert_contains "scramble: restore asks first" "Cancelled" "$(printf 'n\n' | run_all alerts restore)"
+  printf 'y\n' | run_ok alerts restore >/dev/null
+  assert_eq "scramble: restored, also after a move" "Sup3r-Secret!value" "$(run_ok -c e2e-scramble.moved get -q db.password)"
+  run_ok alerts scramble off >/dev/null
+  run_ok trap rm "$lure" >/dev/null
+  run_ok -c e2e-scramble.moved delete --all -y >/dev/null
+
+  ec=0
+  out=$(printf '{"AWS_ACCESS_KEY_ID":"do-not-echo"}' | run_all trap add "$lure" --stdin) || ec=$?
+  assert_exit "trap: malformed AWS input fails" "1" "$ec"
+  assert_not_contains "trap: invalid JSON input redacted" "do-not-echo" "$out"
+  synthetic_id=$(printf 'AKIA%016d' 1)
+  printf '{"AWS_ACCESS_KEY_ID":"%s","AWS_SECRET_ACCESS_KEY":"%040d"}' "$synthetic_id" 0 | run_ok trap add "$lure" --stdin >/dev/null
+  assert_eq "trap: imported pair" "$synthetic_id" "$(run_ok -c "$lure" get -q aws.access.key.id)"
+  run_ok trap rm "$lure" >/dev/null
+
+  assert_contains "alerts: defaults" '{"desktop":"window","webhook":null,"scramble":false,"scrambledSince":null,"readable":true}' "$(run_ok --json alerts)"
+  : > "$ENVSEC_E2E_ALERTS"
+  out=$(printf 'https://hooks.example.com/private-path\n' | run_all alerts webhook)
+  assert_contains "alerts webhook: host shown" "hooks.example.com" "$out"
+  assert_not_contains "alerts webhook: path hidden" "private-path" "$out"
+  assert_not_contains "alerts: path hidden" "private-path" "$(run_ok alerts)"
+  assert_contains "alerts webhook: http refused" "https" "$(printf 'http://example.com\n' | run_all alerts webhook)"
+  run_ok alerts desktop off >/dev/null
+  assert_contains "alerts: change announced" '"operation":"alerts desktop"' "$(alerts_sent)"
+  assert_eq "alerts test: channels" '{"desktop":"off","systemLog":"sent","webhook":"sent"}' "$(run_ok --json alerts test)"
+  : > "$ENVSEC_E2E_ALERTS"
+  run_ok alerts webhook --remove >/dev/null
+  assert_contains "alerts webhook: removal announced there first" '"channel":"webhook"' "$(alerts_sent)"
+  unset ENVSEC_E2E_ALERTS
+fi
+
 # ─── 24. CLEANUP & VERIFY ────────────────────────────────────────────────────
 echo ""
 echo "── 24. CLEANUP ──"

@@ -4,6 +4,7 @@ import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 
 import { Effect, Layer, Schema } from "effect";
 
+import { randomTag } from "../domain/trap.js";
 import {
   CommandNotFoundError,
   MetadataStoreError,
@@ -15,6 +16,7 @@ import type {
   CommandMetadata,
   SecretMetadata,
 } from "../services/metadata-store.js";
+import { initAlerts, sqliteAlerts } from "./sqlite-alerts.js";
 
 // ── Row schemas: rows read from SQLite are decoded, not cast ─────────
 
@@ -127,6 +129,7 @@ const initDb = async (dbPath: string): Promise<DatabaseSync> => {
     if (!cols.includes("expires_at")) {
       db.exec("ALTER TABLE secrets ADD COLUMN expires_at TEXT DEFAULT NULL");
     }
+    initAlerts(db);
     return db;
   } catch (error) {
     db.close();
@@ -181,6 +184,7 @@ const make = Effect.gen(function* make() {
     Number(db.prepare(sql).run(...params).changes);
 
   return MetadataStore.of({
+    alerts: sqliteAlerts(db),
     beginBatch: Effect.fn("SqliteMetadataStore.beginBatch")(
       function* beginBatch() {
         if (batching) {
@@ -543,7 +547,8 @@ const make = Effect.gen(function* make() {
     upsert: Effect.fn("SqliteMetadataStore.upsert")(function* upsert(
       env: string,
       key: string,
-      expiresAt?: string | null
+      expiresAt?: string | null,
+      tag: string = randomTag()
     ) {
       yield* Effect.try({
         catch: (error) =>
@@ -554,8 +559,8 @@ const make = Effect.gen(function* make() {
           }),
         try: () => {
           execute(
-            "INSERT INTO secrets (env, key, type, expires_at) VALUES (?, ?, 'string', ?) ON CONFLICT(env, key) DO UPDATE SET updated_at = datetime('now'), expires_at = ?",
-            [env, key, expiresAt ?? null, expiresAt ?? null]
+            "INSERT INTO secrets (env, key, type, expires_at, tag) VALUES (?, ?, 'string', ?, ?) ON CONFLICT(env, key) DO UPDATE SET updated_at = datetime('now'), expires_at = excluded.expires_at, tag = excluded.tag",
+            [env, key, expiresAt ?? null, tag]
           );
         },
       });

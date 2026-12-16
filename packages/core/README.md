@@ -29,6 +29,14 @@ Built with [Effect 4](https://effect.website) (`effect@4.0.0`) using the layered
 2. **Implementations** provide concrete `Layer` instances
 3. **SecretStore** composes `KeychainAccess` + `MetadataStore` into a single facade
 
+## Decoys and alerts
+
+A decoy is an ordinary secret with a synthetic value. Every row of the metadata store has a `tag`: random for real secrets, an HMAC keyed by the value for decoys, so the database alone does not tell them apart. `SecretStore.get`, `set` and `remove` check the tag and report through `store.alerts`. Use `SecretStore.isStored` for health checks: it raises no alert and returns no value.
+
+With the `scramble` setting on, reading a decoy stores a random seed, and `get` then returns `scramble(seed, name, value)` for ordinary secrets. Writing such a value back in the same process stores the real one. `store.alerts.restore()` removes the seed.
+
+`AlertChannels` is a `Context.Reference` with the desktop, system log and webhook channels. Replace it in tests so they do not alert a real user. Custom metadata stores without the optional `alerts` repository keep working with ordinary secrets only.
+
 ## Supported Platforms
 
 | OS | Backend | Tool / API |

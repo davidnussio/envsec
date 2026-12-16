@@ -26,6 +26,10 @@ await loadSecrets({ context: "myapp.prod", inject: true });
 // process.env.API_KEY is now set
 ```
 
+## Decoy contexts
+
+A context created with `envsec trap add` is a decoy. The SDK reads it like any other: you get the synthetic values, and envsec alerts the user. Keep decoys out of your context lists, since later contexts override the keys of earlier ones. If scrambling is on and a decoy was read, the SDK returns wrong values for real secrets too, until `envsec alerts restore`. Review alerts with `envsec alerts log`.
+
 ## APIs
 
 The SDK exposes two styles of API:

@@ -1,5 +1,16 @@
 # @envsec/sdk
 
+## 1.3.0
+
+### Minor Changes
+
+- 6daa351: Add decoy contexts and alerts. `envsec trap add` creates a context with synthetic credentials that looks like any other, and reading it alerts you. `envsec alerts` configures the desktop window, an optional webhook and shows the alert log, also from the TUI. With `envsec alerts scramble on`, reading a decoy makes envsec return wrong values for the real secrets until `envsec alerts restore`.
+
+### Patch Changes
+
+- Updated dependencies [6daa351]
+  - @envsec/core@1.3.0
+
 ## 1.2.0
 
 ### Patch Changes
