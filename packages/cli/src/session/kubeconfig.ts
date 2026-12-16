@@ -77,6 +77,12 @@ export const checkUsers = (config: Record<string, unknown>): UsersCheck => {
     return { message: "it has no users", ok: false };
   }
   for (const { name, user } of users) {
+    if (user?.tokenFile !== undefined) {
+      return {
+        message: `user "${name}" reads its token from another file ("tokenFile"), which would stay in clear (import one context with --kube-context)`,
+        ok: false,
+      };
+    }
     const field = UNSUPPORTED_FIELDS.find((key) => user?.[key] !== undefined);
     if (field) {
       return {

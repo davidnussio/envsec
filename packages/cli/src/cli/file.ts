@@ -12,6 +12,7 @@ import {
 import { Console, Effect, Option } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 
+import type { FileSecretValue } from "../files/file-secret.js";
 import {
   fileExists,
   listFileContexts,
@@ -71,6 +72,29 @@ const requireFree = Effect.fn("requireFree")(function* requireFree(
   }
 });
 
+/**
+ * Replacing a kubeconfig updates its credentials, not who may use them. A
+ * previous version that cannot be opened must not get in the way: replacing
+ * it is how the user repairs it.
+ */
+const keepAllowedPrograms = Effect.fn("keepAllowedPrograms")(
+  function* keepAllowedPrograms(
+    context: string,
+    name: string,
+    imported: FileSecretValue
+  ) {
+    if (imported.type !== "kube" || !fileExists(context, name)) {
+      return imported;
+    }
+    const previous = yield* openFile(context, name).pipe(
+      Effect.orElseSucceed(() => null)
+    );
+    return previous?.secret.type === "kube"
+      ? { ...imported, allow: previous.secret.allow }
+      : imported;
+  }
+);
+
 const addCommand = Command.make(
   "add",
   // oxlint-disable-next-line sort-keys -- key order sets the argument/flag order in --help
@@ -109,14 +133,18 @@ const addCommand = Command.make(
       if (!(force && fileExists(context, target))) {
         yield* requireFree(context, target, type);
       }
-      const secret =
+      const imported =
         type === "kube"
           ? yield* importKubeconfig(source, Option.getOrNull(kubeContext))
           : yield* importSshKey(source, content);
+      const secret = yield* keepAllowedPrograms(context, target, imported);
       yield* saveFile(context, target, secret);
       yield* Console.log(
         `${icons.success} ${TYPE_LABELS[type]} ${bold(`"${target}"`)} stored in context ${bold(`"${context}"`)}`
       );
+      if (secret.type === "kube") {
+        yield* Console.log(dim(`  Can be used by: ${secret.allow.join(", ")}`));
+      }
       yield* Console.log(
         dim(
           `  Use it with: envsec -c ${context} shell\n  ${source} is unchanged and still readable by every program you run.`

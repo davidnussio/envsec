@@ -128,6 +128,12 @@ test("users that cannot be passed on are rejected", () => {
     checkUsers({ users: [{ name: "a", user: { password: "x" } }] }).ok,
     false
   );
+  // The token would stay in clear in that file, also next to a `token`.
+  const tokenFile = checkUsers({
+    users: [{ name: "a", user: { token: "x", tokenFile: "/tmp/token" } }],
+  });
+  assert.equal(tokenFile.ok, false);
+  assert.match(tokenFile.message, /tokenFile/u);
 });
 
 test("only an allowed program inside the shell gets the credential", () => {
@@ -248,6 +254,15 @@ test("file commands store, list, export and delete", { skip }, async () => {
     succeed(cli("file", "add", source));
     assert.notEqual(cli("file", "add", source).status, 0);
     succeed(cli("file", "add", source, "--force"));
+
+    // Replacing a kubeconfig keeps the programs the user allowed…
+    succeed(cli("file", "allow", "kubeconfig", "terraform"));
+    assert.match(succeed(cli("file", "add", source, "--force")), /terraform/u);
+    // …and works when the previous version cannot be opened any more.
+    const keys = path.join(directory, "keychain.json");
+    writeFileSync(keys, "{}");
+    const repaired = succeed(cli("file", "add", source, "--force"));
+    assert.match(repaired, /kubectl, helm, k9s$/mu);
 
     const [file] = JSON.parse(succeed(cli("--json", "file", "list")));
     assert.equal(file.name, "kubeconfig");
