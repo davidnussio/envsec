@@ -161,3 +161,6 @@ vite.config.ts.timestamp-*
 # MacOS
 .DS_Store
 .env*.local
+
+# Local envsec database (context and key names)
+/db/
