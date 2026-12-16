@@ -135,4 +135,4 @@ const secretStoreLayer = SecretStore.layerNoDeps.pipe(
 const cachePath = path.join(path.dirname(databasePath), "completions.cache");
 const { runCliWithLayer } = await import("../dist/cli-runner.js");
 
-runCliWithLayer(cachePath, secretStoreLayer);
+runCliWithLayer(cachePath, secretStoreLayer, fileKeychainLayer);
