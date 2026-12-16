@@ -21,6 +21,7 @@ Key capabilities:
 - Shell completions (bash, zsh, fish) with dynamic context and key suggestions
 - Spawn secrets-scoped shell sessions (\`envsec shell\`)
 - Health diagnostics (\`envsec doctor\`)
+- Decoy contexts with fake credentials that alert you when they are read (\`envsec trap\`, \`envsec alerts\`)
 
 ## Installation
 
@@ -233,6 +234,32 @@ envsec audit                                 # all contexts
 envsec -c myapp.dev audit --json
 \`\`\`
 
+### Decoy contexts
+
+\`\`\`bash
+envsec trap add aws.prod-admin                        # fake AWS key pair
+envsec trap add github.private --template github      # aws (default), github, stripe, postgres
+envsec trap add                                       # asks for the name, which keeps it out of shell history
+envsec trap add aws.canary --stdin < canary.json      # AWS canary pair: { "AWS_ACCESS_KEY_ID": "…", "AWS_SECRET_ACCESS_KEY": "…" }
+envsec trap rm aws.prod-admin                         # exact name only
+\`\`\`
+
+A decoy is a context with synthetic credentials. Reading, overwriting or deleting it through the CLI, SDK or TUI raises an alert; listing keys and \`doctor\` do not. \`trap rm\` always raises an alert, also when the name is not a decoy. A decoy looks like any other context and no command lists the decoys, so the user must write the name down. The name must be unused. Keep decoys out of \`ENVSEC_CONTEXT\` and application configuration: the user's own reads raise the alert too.
+
+### Alerts
+
+\`\`\`bash
+envsec alerts                    # show the settings
+envsec alerts desktop window     # window (default) | banner | off
+envsec alerts webhook            # asks for an HTTPS URL without showing it; --remove stops it
+envsec alerts scramble on        # off by default
+envsec alerts restore            # return the real values again, after a confirmation
+envsec alerts test               # send a test alert to every channel
+envsec alerts log                # last 500 alerts, newest first
+\`\`\`
+
+Alerts go to the desktop, an optional webhook (\`{ "text": "…" }\`, the format of Slack incoming webhooks), the system log (macOS and Linux, always on) and \`envsec alerts log\` (always on). With \`scramble on\`, reading a decoy makes envsec return wrong values in the same format for every other secret in the same database, to the CLI, SDK and TUI, until \`envsec alerts restore\`. Stored secrets do not change. Do not import back a file written by \`env-file\` while secrets are scrambled.
+
 ### Doctor (diagnostics)
 
 \`\`\`bash
@@ -340,7 +367,7 @@ await client.close();
 - At-rest encryption depends on the OS credential store and full-disk encryption
 - On macOS and Windows, storing a secret passes its base64-encoded value as a command-line argument to \`security\` / \`powershell.exe\`, so it is briefly visible in the process list (\`ps\`, Task Manager) while the write runs (Linux sends it to \`secret-tool\` on stdin)
 - Secrets injected by \`run\`, \`cmd run\` and \`shell\` are inherited by every process that child starts
-- \`env-file\` writes with the default file mode (usually \`0644\` after umask), so other local users may be able to read it
+- Decoys only notice reads that go through envsec: reading the OS credential store directly raises no alert, and whoever has the value can check whether it is a decoy. They block nothing unless scrambling is on, and a process running as the user can change the alert settings
 - Expiry is advisory: \`get\`, \`list\` and \`audit\` warn about expired secrets, but they are still returned and used
 - \`share\` calls GPG with \`--trust-model always\`, so it encrypts to any matching key in your keyring without checking its trust level; verify the recipient's fingerprint first
 

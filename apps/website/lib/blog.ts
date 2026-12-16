@@ -83,6 +83,15 @@ export interface BlogPost {
 /** Newest first. Posts sharing a date keep their order here. */
 export const POSTS: readonly BlogPost[] = [
   {
+    date: "2026-12-16",
+    description:
+      "envsec trap adds a context of fake credentials that looks like any other. Reading it alerts you, and can make envsec return wrong values for the real ones.",
+    readingTime: "6 min read",
+    slug: "fake-secrets-that-alert-you",
+    tags: ["security", "internals"],
+    title: "Fake secrets that tell you when someone reads them",
+  },
+  {
     date: "2026-10-09",
     description:
       "envsec rescue scans a folder for plaintext .env files, reports reused and committed secrets, then moves them into the OS keychain.",

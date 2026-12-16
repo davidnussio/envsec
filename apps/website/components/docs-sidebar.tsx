@@ -34,6 +34,8 @@ const SECTIONS = [
       { id: "rescue", label: "rescue" },
       { id: "share", label: "share" },
       { id: "audit", label: "audit" },
+      { id: "trap", label: "trap" },
+      { id: "alerts", label: "alerts" },
       { id: "secret", label: "secret" },
       { id: "doctor", label: "doctor" },
     ],

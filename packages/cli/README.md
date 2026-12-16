@@ -630,8 +630,6 @@ We believe in being upfront about what envsec does not yet cover. These are real
 
 **Child processes inherit secrets.** Secrets injected by `run`, `cmd run` and `shell` are environment variables, so every process the child starts inherits them too.
 
-**`env-file` uses the default file mode.** The file is created with your umask (usually `0644`), so other local users may be able to read it. Restrict it with `chmod 600` if that matters.
-
 **Expiry is advisory.** `get`, `list` and `audit` warn about expired secrets, but envsec still returns and uses them. Rotate a secret yourself when it expires.
 
 **`share` trusts any matching key.** GPG is called with `--trust-model always`, so `share` encrypts to whatever key in your keyring matches `--encrypt-to` without checking its trust level. Verify the recipient's fingerprint before sharing.

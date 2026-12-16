@@ -1,6 +1,6 @@
 # @envsec/tui
 
-Interactive terminal UI for [envsec](https://github.com/davidnussio/envsec): browse contexts, view, add, delete and search secrets, manage saved commands, audit expiring secrets, and import/export `.env` files — without memorizing commands.
+Interactive terminal UI for [envsec](https://github.com/davidnussio/envsec): browse contexts, view, add, delete and search secrets, manage saved commands, audit expiring secrets, import/export `.env` files, and choose how decoy alerts reach you — without memorizing commands.
 
 ## Usage
 

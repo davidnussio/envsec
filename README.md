@@ -759,7 +759,7 @@ envsec tui
 envsec -c myapp.dev tui
 ```
 
-The TUI provides eight screens accessible from the main menu:
+The TUI provides nine screens accessible from the main menu:
 
 - **Contexts** — browse all contexts, set active context with `s`, clear context with `x`, view secret counts, delete entire contexts
 - **Secrets** — list secrets in a table, reveal values, add or delete secrets
@@ -767,6 +767,7 @@ The TUI provides eight screens accessible from the main menu:
 - **Search** — glob pattern search across secrets or contexts
 - **Saved Commands** — list, view, and delete saved command templates
 - **Audit** — check for expired/expiring secrets, review tracked `.env` file exports
+- **Alerts** — choose how envsec alerts you, send a test, read the log, restore scrambled secrets
 - **Import .env** — load secrets from a `.env` file into the current context
 - **Export .env** — export secrets to a `.env` file (tracked for audit)
 
@@ -924,8 +925,6 @@ We believe in being upfront about what envsec does not yet cover. These are real
 **Values briefly appear in the process list on macOS and Windows.** Storing a secret runs `security` (macOS) or `powershell.exe` (Windows) with the base64-encoded value as a command-line argument, so it is visible in `ps` or Task Manager for as long as that write runs. On Linux the value goes to `secret-tool` on stdin instead. Separately, a `{key}` placeholder used as a program argument (e.g. `curl {api.url}`) is expanded by the shell into that program's arguments, which `ps` shows.
 
 **Child processes inherit secrets.** Secrets injected by `run`, `cmd run` and `shell` are environment variables, so every process the child starts inherits them too.
-
-**`env-file` uses the default file mode.** The file is created with your umask (usually `0644`), so other local users may be able to read it. Restrict it with `chmod 600` if that matters.
 
 **Expiry is advisory.** `get`, `list` and `audit` warn about expired secrets, but envsec still returns and uses them. Rotate a secret yourself when it expires.
 
