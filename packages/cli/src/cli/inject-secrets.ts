@@ -16,12 +16,15 @@ export interface ContextSecrets {
 
 /** Read every secret of a context, in key order. */
 export const readContextSecrets = Effect.fn("readContextSecrets")(
-  function* readContextSecrets(ctx: string) {
+  function* readContextSecrets(
+    ctx: string,
+    operation: "env" | "env-file" | "share" | "shell" | "run" | "cmd run"
+  ) {
     const secrets = yield* SecretStore.list(ctx);
     const results = yield* Effect.forEach(
       secrets,
       (item) =>
-        SecretStore.get(ctx, item.key).pipe(
+        SecretStore.get(ctx, item.key, operation).pipe(
           Effect.map((value) => ({ key: item.key, value })),
           Effect.catchTag("SecretNotFoundError", () =>
             Effect.succeed({ key: item.key, value: null })
@@ -76,8 +79,11 @@ export interface ContextEnv {
  * Fails when two keys map to the same name.
  */
 export const readContextEnv = Effect.fn("readContextEnv")(
-  function* readContextEnv(ctx: string) {
-    const { entries, skipped } = yield* readContextSecrets(ctx);
+  function* readContextEnv(
+    ctx: string,
+    operation: "env" | "shell" | "run" | "cmd run"
+  ) {
+    const { entries, skipped } = yield* readContextSecrets(ctx, operation);
     yield* requireUniqueEnvNames(ctx, [
       ...entries.map((entry) => entry.key),
       ...skipped,
@@ -92,8 +98,11 @@ export const readContextEnv = Effect.fn("readContextEnv")(
 
 /** The secrets of a context as a record to merge into a child's environment. */
 export const fetchContextSecrets = Effect.fn("fetchContextSecrets")(
-  function* fetchContextSecrets(ctx: string) {
-    const { vars } = yield* readContextEnv(ctx);
+  function* fetchContextSecrets(
+    ctx: string,
+    operation: "shell" | "run" | "cmd run"
+  ) {
+    const { vars } = yield* readContextEnv(ctx, operation);
     return Object.fromEntries(vars.map(({ name, value }) => [name, value]));
   }
 );

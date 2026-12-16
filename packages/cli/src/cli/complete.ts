@@ -21,7 +21,7 @@ export const handleComplete = Effect.fn("handleComplete")(
         break;
       }
       case "keys": {
-        if (!arg) {
+        if (!arg || (yield* SecretStore.isTrap(arg))) {
           break;
         }
         const secrets = yield* SecretStore.list(arg);

@@ -1495,6 +1495,66 @@ run_ok -c "e2e-rescue-git.dev" delete --all -y >/dev/null || true
 run_ok -c "e2e-rescue-git.prod" delete --all -y >/dev/null || true
 run_ok -c "e2e-rescue-dup.dev" delete --all -y >/dev/null || true
 
+# Trap tests use the isolated fixture to avoid desktop notifications in CI.
+if [[ "$ENVSEC_E2E_ISOLATED" == "1" ]]; then
+  lure="e2e-decoy.dev"
+  out=$(run_ok trap add "$lure" --template aws)
+  assert_contains "trap: armed" "hidden" "$out"
+  assert_not_contains "trap: hidden in list" "$lure" "$(run_ok --json list)"
+  assert_not_contains "trap: hidden in search" "$lure" "$(run_ok search 'e2e-*')"
+  assert_contains "trap: full inventory" "$lure" "$(run_ok --json list --all)"
+  assert_contains "trap: search with --all" "$lure" "$(run_ok search 'e2e-*' --all)"
+  assert_contains "trap: admin listing" "$lure" "$(run_ok trap list)"
+  assert_not_contains "trap: completion contexts" "$lure" "$(run_ok __complete contexts)"
+  assert_eq "trap: completion keys" "" "$(run_ok __complete keys "$lure")"
+  assert_not_contains "trap: cache" "$lure" "$(cat "$TMPDIR_TEST/completions.cache")"
+  assert_contains "trap: explicit context" "aws.access.key.id" "$(run_ok -c "$lure" list)"
+  run_ok -c "$lure" env --unset >/dev/null
+  mkdir -p "$TMPDIR_TEST/collision/e2e-decoy"
+  echo 'AWS_ACCESS_KEY_ID=local-test' > "$TMPDIR_TEST/collision/e2e-decoy/.env"
+  run_all rescue "$TMPDIR_TEST/collision" --import --remove-plaintext --force >/dev/null
+  assert_eq "trap: rescue kept plaintext" "local-test" "$(cut -d= -f2 "$TMPDIR_TEST/collision/e2e-decoy/.env")"
+  assert_not_contains "trap: metadata and rescue are silent" '"kind":"read"' "$(run_ok --json trap log)"
+  value=$(run_all -c "$lure" get -q aws.access.key.id)
+  assert_eq "trap: only synthetic value returned" "20" "${#value}"
+  assert_contains "trap: synthetic ID" "AKIA" "$value"
+  out=$(run_ok -c "$lure" env)
+  assert_contains "trap: stable fake ID in env" "$value" "$out"
+  run_ok -c "$lure" run --inject 'test -n "$AWS_ACCESS_KEY_ID"'
+  assert_exit "trap: explicit injection" "0" "$?"
+  run_ok -c "$lure" env-file --output "$TMPDIR_TEST/decoy-export.env" >/dev/null
+  assert_contains "trap: prevent re-import" "active decoy" "$(run_all -c "$CTX" load -i "$TMPDIR_TEST/decoy-export.env" --force)"
+  assert_contains "trap: test event" "Test event recorded" "$(run_ok trap test)"
+  out=$(run_ok --json trap log)
+  assert_contains "trap: logged get" '"operation":"get"' "$out"
+  assert_contains "trap: logged env" '"operation":"env"' "$out"
+  assert_contains "trap: logged injection" '"operation":"run"' "$out"
+  assert_contains "trap: logged export" '"operation":"env-file"' "$out"
+  assert_contains "trap: separate test" '"kind":"test"' "$out"
+  assert_not_contains "trap: no values in event log" "$value" "$out"
+  assert_contains "trap: reject copy into real context" "active decoy" "$(run_all -c "$lure" copy aws.access.key.id --to "$CTX")"
+  assert_contains "trap: reject move" "active decoy" "$(run_all -c "$lure" move aws.access.key.id --to "$CTX" --force)"
+  assert_contains "trap: reject rename" "read-only" "$(run_all -c "$lure" rename aws.access.key.id token)"
+  assert_contains "trap: reject ordinary deletion" "read-only" "$(run_all -c "$lure" delete -y --all)"
+  assert_contains "trap: reject overwrite" "read-only" "$(run_all -c "$lure" add other -v nope)"
+  assert_contains "trap: reject duplicate" "already in use" "$(run_all trap add "$lure")"
+  assert_contains "trap: remove" "Removed decoy" "$(run_ok trap remove "$lure")"
+  assert_not_contains "trap: retired" "$lure" "$(run_ok list --all)"
+  assert_contains "trap: retained audit" '"operation":"trap remove"' "$(run_ok --json trap log)"
+  run_ok trap add "$lure" --visible --template github >/dev/null
+  assert_contains "trap: opt-in public listing" "$lure" "$(run_ok list)"
+  assert_not_contains "trap: public trap excluded from completion" "$lure" "$(run_ok __complete contexts)"
+  run_ok trap remove "$lure" >/dev/null
+  ec=0
+  out=$(printf '{"AWS_ACCESS_KEY_ID":"do-not-echo"}' | run_all trap add "$lure" --stdin) || ec=$?
+  assert_exit "trap: malformed AWS input fails" "1" "$ec"
+  assert_not_contains "trap: invalid JSON input redacted" "do-not-echo" "$out"
+  synthetic_id=$(printf 'AKIA%016d' 1)
+  printf '{"AWS_ACCESS_KEY_ID":"%s","AWS_SECRET_ACCESS_KEY":"%040d"}' "$synthetic_id" 0 | run_ok trap add "$lure" --stdin >/dev/null
+  assert_eq "trap: imported pair" "$synthetic_id" "$(run_ok -c "$lure" get aws.access.key.id)"
+  run_ok trap remove "$lure" >/dev/null
+fi
+
 # ─── 24. CLEANUP & VERIFY ────────────────────────────────────────────────────
 echo ""
 echo "── 24. CLEANUP ──"

@@ -28,6 +28,7 @@ import { secretCommand } from "./cli/secret.js";
 import { shareCommand } from "./cli/share.js";
 import { shellCommand } from "./cli/shell.js";
 import { copyCommand, moveCommand } from "./cli/transfer.js";
+import { trapCommand } from "./cli/trap.js";
 import { tuiCommand } from "./cli/tui.js";
 import { generateCompletions } from "./completions/index.js";
 import type { ShellType } from "./completions/index.js";
@@ -53,6 +54,7 @@ const command = rootCommand.pipe(
     rescueCommand,
     shareCommand,
     shellCommand,
+    trapCommand,
     tuiCommand,
     auditCommand,
     doctorCommand,

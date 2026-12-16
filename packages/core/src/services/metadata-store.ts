@@ -1,11 +1,29 @@
 import { Context } from "effect";
 import type { Effect } from "effect";
 
+import type { Trap, TrapLogEntry } from "../domain/trap.js";
 import type {
   CommandNotFoundError,
   MetadataStoreError,
   SecretNotFoundError,
 } from "../errors.js";
+
+export type ContextScope = "ordinary" | "cli" | "all";
+
+type Query<A> = Effect.Effect<A, MetadataStoreError>;
+
+export interface TrapRepository {
+  readonly add: (
+    trap: Trap,
+    fingerprints: Record<string, string>
+  ) => Query<void>;
+  readonly containsFingerprint: (digest: string) => Query<boolean>;
+  readonly find: (context: string) => Query<Trap | null>;
+  readonly list: () => Query<Trap[]>;
+  readonly log: () => Query<TrapLogEntry[]>;
+  readonly record: (event: TrapLogEntry) => Query<void>;
+  readonly remove: (trap: Trap) => Query<void>;
+}
 
 export interface SecretMetadata {
   readonly created_at: string;
@@ -17,6 +35,7 @@ export interface SecretMetadata {
 export class MetadataStore extends Context.Service<
   MetadataStore,
   {
+    readonly traps?: TrapRepository;
     readonly upsert: (
       env: string,
       key: string,
@@ -24,7 +43,8 @@ export class MetadataStore extends Context.Service<
     ) => Effect.Effect<void, MetadataStoreError>;
     readonly get: (
       env: string,
-      key: string
+      key: string,
+      scope?: "ordinary" | "all"
     ) => Effect.Effect<
       SecretMetadata,
       SecretNotFoundError | MetadataStoreError
@@ -44,12 +64,15 @@ export class MetadataStore extends Context.Service<
       MetadataStoreError
     >;
     readonly searchContexts: (
-      pattern: string
+      pattern: string,
+      scope?: ContextScope
     ) => Effect.Effect<
       { context: string; count: number }[],
       MetadataStoreError
     >;
-    readonly listContexts: () => Effect.Effect<
+    readonly listContexts: (
+      scope?: ContextScope
+    ) => Effect.Effect<
       { context: string; count: number }[],
       MetadataStoreError
     >;

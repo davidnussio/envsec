@@ -26,6 +26,10 @@ await loadSecrets({ context: "myapp.prod", inject: true });
 // process.env.API_KEY is now set
 ```
 
+## Decoy contexts
+
+The SDK uses the same local decoy registry as the CLI when both use the same SQLite database. Explicit reads through `get`, `require`, `loadAll`, `loadSecrets` or injection return the synthetic values and generate local read alerts. Keep decoys out of application context arrays, since later contexts can override earlier keys. Use `envsec trap log` to review events. Writes and deletes against decoy contexts are rejected.
+
 ## APIs
 
 The SDK exposes two styles of API:

@@ -7,6 +7,9 @@
 export type { ContextName as ContextNameType } from "./domain/context-name.js";
 
 // ── Domain ──────────────────────────────────────────────────────────
+export { trapTemplates } from "./domain/trap.js";
+export type { TrapTemplateName, ReadOperation } from "./domain/trap.js";
+export { TrapAlerts } from "./services/trap-alerts.js";
 export { ContextName } from "./domain/context-name.js";
 export {
   expiresAtFromNow,

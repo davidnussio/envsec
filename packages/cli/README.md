@@ -15,6 +15,7 @@ Secure environment secrets management using native OS credential stores.
 - Organize secrets by context (e.g. `myapp.dev`, `stripe-api.prod`, `work.staging`)
 - Track secret metadata (key names, timestamps) via SQLite
 - Search contexts and secrets with glob patterns
+- Detect unexpected reads with local decoy contexts and `envsec trap log`
 - Run commands with secret interpolation
 - Save and rerun commands with `cmd` (search, list, run, delete)
 - Export secrets to `.env` files (with generation tracking via `audit`)
@@ -195,7 +196,7 @@ envsec -c myapp.dev list
 ### List all contexts
 
 ```bash
-# Without --context, lists all available contexts with secret counts
+# Without --context, lists visible contexts with secret counts
 envsec list
 ```
 
@@ -208,6 +209,41 @@ envsec -c myapp.dev search "api.*"
 # Search contexts by pattern (without --context)
 envsec search "myapp.*"
 ```
+
+### Detect unexpected reads with decoy contexts
+
+`trap add` creates an isolated, read-only context with synthetic values. Choose an unused name. Values live under a separate random account in the OS credential store. envsec never mixes a decoy into another context automatically.
+
+```bash
+envsec trap add aws.prod-admin --template aws
+envsec list                              # Ordinary contexts
+envsec list --all                        # Includes hidden contexts
+envsec search 'aws.*' --all
+envsec -c aws.prod-admin list            # Only key names, no read alert
+envsec -c aws.prod-admin get aws.access.key.id > /dev/null
+envsec trap log                          # Look for a read event
+envsec --json trap log
+envsec trap test                         # Check delivery without reading a credential
+envsec trap list                         # Administrative alert
+envsec trap remove aws.prod-admin        # Retire this decoy, keep its history
+```
+
+| Template        | Keys                                         |
+| --------------- | -------------------------------------------- |
+| `aws` (default) | `aws.access.key.id`, `aws.secret.access.key` |
+| `github`        | `github.token`                               |
+| `stripe`        | `stripe.secret.key`                          |
+| `postgres`      | `database.url`                               |
+
+**Discovery.** Hidden contexts stay out of ordinary CLI listings and searches, including JSON. Humans and automated clients see the same inventory. A program that only runs `list` will miss a hidden decoy. A program using `list --all` or an explicit name can find it. To include a decoy in ordinary CLI listings and searches, create it with `--visible`. Both modes stay out of context pickers, shell completions and `doctor`.
+
+**Alerts.** Reading a value through the CLI, SDK or TUI records a `read` event before returning the value. Listing keys is silent. Explicitly selecting a decoy for `env`, `run --inject`, `shell`, `share` or export will deliver synthetic values. Keep decoys out of application configs. Copy, move and rename can trigger a read before the write is rejected. envsec blocks writing an active decoy value back into this database. `rescue` preserves plaintext on a context conflict.
+
+**History.** The selected database keeps the last 500 events, including `admin` for add, list and remove and `test` for delivery checks. Events include UTC time, operation, target, working directory, PID, PPID and, where available, executable names. They exclude values and command arguments. Desktop alerts are best effort via macOS notifications, Linux `notify-send` or Windows PowerShell. macOS and Linux also try the system logger. Closely spaced reads can share a desktop alert. An accepted request does not confirm that the OS displayed a banner.
+
+**Optional AWS canary.** To supply an existing canary pair, pipe a JSON object containing only `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` into `envsec trap add aws.canary --template aws --stdin`. Use only dedicated canary credentials. envsec checks the format locally and cannot distinguish real keys. The provider handles any remote use alerts. Generated templates work entirely offline.
+
+**Limits.** The SQLite database contains decoy names, fingerprints and history. A process running as you can identify traps or alter logs. Direct credential-store access and file copies produce no local alert. A read event alone does not establish malicious intent. Retire decoys before deleting their database.
 
 ### Move secrets between contexts
 

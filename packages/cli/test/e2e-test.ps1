@@ -1128,6 +1128,25 @@ foreach ($ctx in @("e2e-rescue-app.dev", "e2e-rescue-app.prod", "e2e-rescue-bom.
     Run-Ok @("-c", $ctx, "delete", "--all", "-y") | Out-Null
 }
 
+if ($env:ENVSEC_E2E_ISOLATED -eq "1") {
+    $lure = "e2e-decoy.dev"
+    Assert-Contains "trap: armed" "hidden" (Run-Ok @("trap","add",$lure,"--template","aws"))
+    Assert-NotContains "trap: hidden" $lure (Run-Ok @("--json","list"))
+    Assert-NotContains "trap: hidden in search" $lure (Run-Ok @("search","e2e-*"))
+    Assert-Contains "trap: full inventory" $lure (Run-Ok @("list","--all"))
+    Assert-Contains "trap: admin listing" $lure (Run-Ok @("trap","list"))
+    Assert-NotContains "trap: completion" $lure (Run-Ok @("__complete","contexts"))
+    Assert-NotContains "trap: no false positives" '"kind":"read"' (Run-Ok @("--json","trap","log"))
+    $value = Run-Ok @("-c",$lure,"get","-q","aws.access.key.id")
+    Assert-Contains "trap: synthetic value" "AKIA" $value
+    Assert-Contains "trap: test event" "Test event recorded" (Run-Ok @("trap","test"))
+    $events = Run-Ok @("--json","trap","log")
+    Assert-Contains "trap: logged get" '"operation":"get"' $events
+    Assert-NotContains "trap: no value in log" $value $events
+    Assert-Contains "trap: remove" "Removed decoy" (Run-Ok @("trap","remove",$lure))
+    Assert-NotContains "trap: retired" $lure (Run-Ok @("list","--all"))
+}
+
 # ─── 22. CLEANUP & VERIFY ────────────────────────────────────────────────────
 Write-Host ""
 Write-Host "── 22. CLEANUP ──"

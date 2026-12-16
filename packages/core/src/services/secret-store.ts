@@ -1,6 +1,7 @@
 import { Context, Effect, Layer, Option } from "effect";
 
 import { parse as parseSecretKey } from "../domain/secret-key.js";
+import type { ReadOperation } from "../domain/trap.js";
 import { InvalidKeyError, SecretNotFoundError } from "../errors.js";
 import type { MetadataStoreError } from "../errors.js";
 import { PlatformKeychainAccessLive } from "../implementations/platform-keychain-access.js";
@@ -9,6 +10,8 @@ import { DatabaseConfigDefault } from "./database-config.js";
 import type { DatabaseConfig } from "./database-config.js";
 import { KeychainAccess } from "./keychain-access.js";
 import { MetadataStore } from "./metadata-store.js";
+import type { ContextScope } from "./metadata-store.js";
+import { makeTraps } from "./traps.js";
 
 /** Prefix to identify base64-encoded values stored by envsec.
  *  Allows backward compatibility with legacy plaintext secrets. */
@@ -60,6 +63,7 @@ export class SecretStore extends Context.Service<SecretStore>()(
     make: Effect.gen(function* make() {
       const keychain = yield* KeychainAccess;
       const metadata = yield* MetadataStore;
+      const traps = makeTraps(keychain, metadata.traps);
 
       /** A secret that already exists under the same keychain item, if any. */
       const findKeychainAlias = Effect.fn("SecretStore.findKeychainAlias")(
@@ -87,6 +91,7 @@ export class SecretStore extends Context.Service<SecretStore>()(
       ) {
         yield* Effect.logDebug(`Storing secret ${context}/${key}`);
         const parsed = yield* parseSecretKey(key, context);
+        yield* traps.guardWrite(context, key, value);
         // Writing would silently overwrite the other secret's value.
         const alias = yield* findKeychainAlias(context, key);
         if (Option.isSome(alias)) {
@@ -123,10 +128,15 @@ export class SecretStore extends Context.Service<SecretStore>()(
 
       const get = Effect.fn("SecretStore.get")(function* get(
         context: string,
-        key: string
+        key: string,
+        operation: ReadOperation = "core"
       ) {
         yield* Effect.logDebug(`Reading secret ${context}/${key}`);
-        yield* metadata.get(context, key);
+        const trap = yield* traps.find(context);
+        yield* metadata.get(context, key, trap ? "all" : "ordinary");
+        if (trap) {
+          return yield* traps.read(trap, key, operation);
+        }
         const parsed = yield* parseSecretKey(key, context);
         return yield* keychain.get(parsed.service, parsed.account).pipe(
           Effect.map(decodeValue),
@@ -144,7 +154,7 @@ export class SecretStore extends Context.Service<SecretStore>()(
 
       const getMetadata = Effect.fn("SecretStore.getMetadata")(
         function* getMetadata(context: string, key: string) {
-          return yield* metadata.get(context, key);
+          return yield* metadata.get(context, key, "all");
         }
       );
 
@@ -153,6 +163,7 @@ export class SecretStore extends Context.Service<SecretStore>()(
         key: string
       ) {
         const parsed = yield* parseSecretKey(key, context);
+        yield* traps.guardWrite(context, key);
         // Secrets that collided before set() refused it share one item:
         // keep it for the alias that is still there.
         const alias = yield* findKeychainAlias(context, key);
@@ -178,19 +189,20 @@ export class SecretStore extends Context.Service<SecretStore>()(
       });
 
       const searchContexts = Effect.fn("SecretStore.searchContexts")(
-        function* searchContexts(pattern: string) {
-          return yield* metadata.searchContexts(pattern);
+        function* searchContexts(pattern: string, scope?: ContextScope) {
+          return yield* metadata.searchContexts(pattern, scope);
         }
       );
 
       const listContexts = Effect.fn("SecretStore.listContexts")(
-        function* listContexts() {
-          return yield* metadata.listContexts();
+        function* listContexts(scope?: ContextScope) {
+          return yield* metadata.listContexts(scope);
         }
       );
 
       const saveCommand = Effect.fn("SecretStore.saveCommand")(
         function* saveCommand(name: string, command: string, context: string) {
+          yield* traps.guardWrite(context, name);
           yield* metadata.saveCommand(name, command, context);
         }
       );
@@ -294,6 +306,7 @@ export class SecretStore extends Context.Service<SecretStore>()(
         searchContexts,
         set,
         trackEnvFileExport,
+        traps,
         withBatch,
       };
     }),
@@ -322,8 +335,14 @@ export class SecretStore extends Context.Service<SecretStore>()(
     expiresAt?: string | null
   ) => this.use((store) => store.set(context, key, value, expiresAt));
 
-  static readonly get = (context: string, key: string) =>
-    this.use((store) => store.get(context, key));
+  static readonly get = (
+    context: string,
+    key: string,
+    operation?: ReadOperation
+  ) => this.use((store) => store.get(context, key, operation));
+
+  static readonly isTrap = (context: string) =>
+    this.use((store) => store.traps.find(context).pipe(Effect.map(Boolean)));
 
   static readonly getMetadata = (context: string, key: string) =>
     this.use((store) => store.getMetadata(context, key));
@@ -337,11 +356,11 @@ export class SecretStore extends Context.Service<SecretStore>()(
   static readonly list = (context: string) =>
     this.use((store) => store.list(context));
 
-  static readonly searchContexts = (pattern: string) =>
-    this.use((store) => store.searchContexts(pattern));
+  static readonly searchContexts = (pattern: string, scope?: ContextScope) =>
+    this.use((store) => store.searchContexts(pattern, scope));
 
-  static readonly listContexts = () =>
-    this.use((store) => store.listContexts());
+  static readonly listContexts = (scope?: ContextScope) =>
+    this.use((store) => store.listContexts(scope));
 
   static readonly saveCommand = (
     name: string,

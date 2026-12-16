@@ -13,8 +13,10 @@ import { DatabaseConfig, DEFAULT_DB_DIR } from "../services/database-config.js";
 import { MetadataStore } from "../services/metadata-store.js";
 import type {
   CommandMetadata,
+  ContextScope,
   SecretMetadata,
 } from "../services/metadata-store.js";
+import { initTraps, sqliteTraps } from "./sqlite-traps.js";
 
 // ── Row schemas: rows read from SQLite are decoded, not cast ─────────
 
@@ -127,6 +129,7 @@ const initDb = async (dbPath: string): Promise<DatabaseSync> => {
     if (!cols.includes("expires_at")) {
       db.exec("ALTER TABLE secrets ADD COLUMN expires_at TEXT DEFAULT NULL");
     }
+    initTraps(db);
     return db;
   } catch (error) {
     db.close();
@@ -180,7 +183,20 @@ const make = Effect.gen(function* make() {
   const execute = (sql: string, params: SQLInputValue[]): number =>
     Number(db.prepare(sql).run(...params).changes);
 
+  const contexts = (pattern: string, scope: ContextScope) =>
+    queryAll(
+      ContextCountRow,
+      `SELECT env, COUNT(*) AS count FROM (
+        SELECT env FROM secrets WHERE env GLOB ?
+        UNION ALL
+        SELECT env FROM trap_keys JOIN traps ON traps.context = trap_keys.env
+        WHERE env GLOB ? AND (? = 'all' OR (? = 'cli' AND visible = 1))
+      ) GROUP BY env ORDER BY env`,
+      [pattern, pattern, scope, scope]
+    ).map((row) => ({ context: row.env, count: row.count }));
+
   return MetadataStore.of({
+    traps: sqliteTraps(db),
     beginBatch: Effect.fn("SqliteMetadataStore.beginBatch")(
       function* beginBatch() {
         if (batching) {
@@ -219,7 +235,8 @@ const make = Effect.gen(function* make() {
     }),
     get: Effect.fn("SqliteMetadataStore.get")(function* get(
       env: string,
-      key: string
+      key: string,
+      scope: "ordinary" | "all" = "ordinary"
     ) {
       const row = yield* Effect.try({
         catch: (error) =>
@@ -231,7 +248,9 @@ const make = Effect.gen(function* make() {
         try: (): SecretMetadata | null =>
           queryOne(
             SecretMetadataRow,
-            "SELECT key, created_at, updated_at, expires_at FROM secrets WHERE env = ? AND key = ?",
+            scope === "all"
+              ? "SELECT key, created_at, updated_at, expires_at FROM context_keys WHERE env = ? AND key = ?"
+              : "SELECT key, created_at, updated_at, expires_at FROM secrets WHERE env = ? AND key = ?",
             [env, key]
           ),
       });
@@ -280,7 +299,7 @@ const make = Effect.gen(function* make() {
         try: () =>
           queryAll(
             SecretListRow,
-            "SELECT key, updated_at, expires_at FROM secrets WHERE env = ? ORDER BY key",
+            "SELECT key, updated_at, expires_at FROM context_keys WHERE env = ? ORDER BY key",
             [env]
           ),
       });
@@ -327,7 +346,7 @@ const make = Effect.gen(function* make() {
       }
     ),
     listContexts: Effect.fn("SqliteMetadataStore.listContexts")(
-      function* listContexts() {
+      function* listContexts(scope: ContextScope = "ordinary") {
         return yield* Effect.try({
           catch: (error) =>
             new MetadataStoreError({
@@ -335,11 +354,7 @@ const make = Effect.gen(function* make() {
               message: `Failed to list contexts: ${error}`,
               operation: "listContexts",
             }),
-          try: () =>
-            queryAll(
-              ContextCountRow,
-              "SELECT env, COUNT(*) as count FROM secrets GROUP BY env ORDER BY env"
-            ).map((row) => ({ context: row.env, count: row.count })),
+          try: () => contexts("*", scope),
         });
       }
     ),
@@ -466,7 +481,7 @@ const make = Effect.gen(function* make() {
         try: () =>
           queryAll(
             KeyRow,
-            "SELECT key FROM secrets WHERE env = ? AND key GLOB ?",
+            "SELECT key FROM context_keys WHERE env = ? AND key GLOB ?",
             [env, pattern]
           ),
       });
@@ -505,7 +520,10 @@ const make = Effect.gen(function* make() {
       }
     ),
     searchContexts: Effect.fn("SqliteMetadataStore.searchContexts")(
-      function* searchContexts(pattern: string) {
+      function* searchContexts(
+        pattern: string,
+        scope: ContextScope = "ordinary"
+      ) {
         return yield* Effect.try({
           catch: (error) =>
             new MetadataStoreError({
@@ -513,12 +531,7 @@ const make = Effect.gen(function* make() {
               message: `Failed to search contexts for ${pattern}: ${error}`,
               operation: "searchContexts",
             }),
-          try: () =>
-            queryAll(
-              ContextCountRow,
-              "SELECT env, COUNT(*) as count FROM secrets WHERE env GLOB ? GROUP BY env ORDER BY env",
-              [pattern]
-            ).map((row) => ({ context: row.env, count: row.count })),
+          try: () => contexts(pattern, scope),
         });
       }
     ),

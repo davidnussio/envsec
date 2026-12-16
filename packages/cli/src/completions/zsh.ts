@@ -80,6 +80,7 @@ _envsec() {
                 'shell:Spawn shell with secrets'
                 'tui:Interactive terminal UI'
                 'doctor:Run health checks'
+                'trap:Manage local decoy contexts'
             )
             _describe 'subcommand' subcommands
             ;;
@@ -103,9 +104,15 @@ _envsec() {
                         '1:key:_envsec_keys'
                     ;;
                 search)
-                    _arguments '1:pattern:'
+                    _arguments '--all[Include hidden contexts]' '1:pattern:'
                     ;;
                 list)
+                    _arguments '--all[Include hidden contexts]'
+                    ;;
+                trap)
+                    _arguments '1:action:(add list log remove test)' '2:name:' \\
+                        '--template[Decoy template]:template:(aws github stripe postgres)' \\
+                        '--visible[Show in CLI listings]' '--stdin[Read AWS canary JSON]'
                     ;;
                 run)
                     _arguments \\

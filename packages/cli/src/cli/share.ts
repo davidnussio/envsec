@@ -63,7 +63,7 @@ export const shareCommand = Command.make(
     Effect.gen(function* shareHandler() {
       const ctx = yield* requireContext;
       const jsonOutput = yield* isJsonOutput;
-      const { entries, skipped } = yield* readContextSecrets(ctx);
+      const { entries, skipped } = yield* readContextSecrets(ctx, "share");
 
       if (entries.length === 0 && skipped.length === 0) {
         yield* Console.error(

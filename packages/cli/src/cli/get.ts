@@ -22,7 +22,7 @@ export const getCommand = Command.make(
       const ctx = yield* requireContext;
       const jsonMode = yield* isJsonOutput;
 
-      const value = yield* SecretStore.get(ctx, key);
+      const value = yield* SecretStore.get(ctx, key, "get");
 
       if (quiet) {
         yield* Console.log(value);

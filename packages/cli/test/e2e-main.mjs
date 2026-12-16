@@ -9,6 +9,7 @@ import {
   SecretNotFoundError,
   SecretStore,
   SqliteMetadataStoreLive,
+  TrapAlerts,
 } from "@envsec/core";
 import { Effect, Layer } from "effect";
 
@@ -107,7 +108,12 @@ const metadataLayer = SqliteMetadataStoreLive.pipe(
   Layer.provide(DatabaseConfigFrom(databasePath))
 );
 const secretStoreLayer = SecretStore.layerNoDeps.pipe(
-  Layer.provide(Layer.merge(fileKeychainLayer, metadataLayer))
+  Layer.provide(Layer.merge(fileKeychainLayer, metadataLayer)),
+  Layer.provideMerge(
+    Layer.succeed(TrapAlerts, () =>
+      Promise.resolve({ notification: false, systemLog: false })
+    )
+  )
 );
 const cachePath = path.join(path.dirname(databasePath), "completions.cache");
 const { runCliWithLayer } = await import("../dist/cli-runner.js");

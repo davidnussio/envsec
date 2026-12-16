@@ -178,7 +178,7 @@ const revealSecretView = Effect.fn("tui.revealSecretView")(
       }
 
       if (k.name === "r") {
-        const value = yield* SecretStore.get(context, key).pipe(
+        const value = yield* SecretStore.get(context, key, "tui.reveal").pipe(
           Effect.catch((error) => Effect.succeed(`[error: ${error._tag}]`))
         );
         row += 1;
@@ -909,7 +909,9 @@ const exportView = Effect.fn("tui.exportView")(function* exportView(
   const lines: string[] = [];
   const unreadable: string[] = [];
   for (const item of secrets) {
-    const value = yield* SecretStore.get(context, item.key).pipe(Effect.option);
+    const value = yield* SecretStore.get(context, item.key, "tui.export").pipe(
+      Effect.option
+    );
     if (Option.isNone(value)) {
       unreadable.push(item.key);
       continue;

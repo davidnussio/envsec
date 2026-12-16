@@ -122,7 +122,7 @@ export const shellCommand = Command.make(
         );
       }
 
-      const secretEnv = yield* fetchContextSecrets(ctx);
+      const secretEnv = yield* fetchContextSecrets(ctx, "shell");
 
       const { bin, args } = detectShell(
         shellOpt._tag === "Some" ? shellOpt.value : undefined

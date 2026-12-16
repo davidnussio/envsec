@@ -46,7 +46,7 @@ export const envCommand = Command.make(
         return;
       }
 
-      const { vars, skipped } = yield* readContextEnv(ctx);
+      const { vars, skipped } = yield* readContextEnv(ctx, "env");
       if (vars.length === 0 && skipped.length === 0) {
         yield* Console.error(noSecrets(ctx));
         return;

@@ -94,7 +94,11 @@ export class EnvsecClient {
     return this.runtime.runPromise(
       Effect.gen(function* get() {
         for (let i = contexts.length - 1; i >= 0; i -= 1) {
-          const value = yield* SecretStore.get(contexts[i] as string, key).pipe(
+          const value = yield* SecretStore.get(
+            contexts[i] as string,
+            key,
+            "sdk.get"
+          ).pipe(
             Effect.catchTag("SecretNotFoundError", () => Effect.succeed(null))
           );
           if (value !== null) {
@@ -155,7 +159,11 @@ export class EnvsecClient {
         for (const ctx of contexts) {
           const entries = yield* SecretStore.list(ctx);
           for (const entry of entries) {
-            const value = yield* SecretStore.get(ctx, entry.key).pipe(
+            const value = yield* SecretStore.get(
+              ctx,
+              entry.key,
+              "sdk.loadAll"
+            ).pipe(
               Effect.catchTag("SecretNotFoundError", () => Effect.succeed(null))
             );
             if (value !== null) {

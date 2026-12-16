@@ -67,7 +67,7 @@ function __envsec_command
         switch $arg
             case -c --context --db --completions
                 set skip_value 1
-            case add get delete del search list run env env-file load rescue cmd audit share rename move copy secret shell tui doctor
+            case add get delete del search list run env env-file load rescue cmd audit share rename move copy secret shell tui doctor trap
                 echo $arg
                 return 0
         end
@@ -231,6 +231,14 @@ complete -c envsec -n '__envsec_using_command secret' -l show -d 'Also print the
 complete -c envsec -n '__envsec_using_command shell' -l shell -s s -x -a 'bash zsh fish powershell' -d 'Shell to spawn'
 complete -c envsec -n '__envsec_using_command shell' -l no-inherit -d 'Do not inherit parent env'
 complete -c envsec -n '__envsec_using_command shell' -l quiet -s q -d 'Suppress banner'
+
+# Decoys are never suggested by name.
+complete -c envsec -n __envsec_needs_command -a trap -d 'Manage local decoy contexts'
+complete -c envsec -n '__envsec_using_command trap; and not __fish_seen_subcommand_from add list log remove test' -f -a 'add list log remove test'
+complete -c envsec -n '__envsec_using_command trap; and __fish_seen_subcommand_from add' -l template -x -a 'aws github stripe postgres'
+complete -c envsec -n '__envsec_using_command trap; and __fish_seen_subcommand_from add' -l visible -d 'Show in CLI listings'
+complete -c envsec -n '__envsec_using_command trap; and __fish_seen_subcommand_from add' -l stdin -d 'Read AWS canary JSON'
+complete -c envsec -n '__envsec_using_command list; or __envsec_using_command search' -l all -d 'Include hidden contexts'
 
 # cmd subcommands
 complete -c envsec -n '__envsec_using_command cmd; and __envsec_cmd_needs_sub' -a run -d 'Run a saved command'

@@ -9,7 +9,7 @@ import {
 import { Console, Effect, Option } from "effect";
 import { Command } from "effect/cli";
 
-import { isJsonOutput, optionalContext } from "./root.js";
+import { allContextsFlag, isJsonOutput, optionalContext } from "./root.js";
 
 const formatSecretLine = (
   item: { key: string; updated_at: string; expires_at: string | null },
@@ -29,9 +29,10 @@ const formatSecretLine = (
 };
 
 const listContexts = Effect.fn("listContexts")(function* listContexts(
-  jsonMode: boolean
+  jsonMode: boolean,
+  all: boolean
 ) {
-  const contexts = yield* SecretStore.listContexts();
+  const contexts = yield* SecretStore.listContexts(all ? "all" : "cli");
   if (jsonMode) {
     yield* Console.log(JSON.stringify(contexts));
     return;
@@ -69,15 +70,18 @@ const listSecrets = Effect.fn("listSecrets")(function* listSecrets(
   );
 });
 
-export const listCommand = Command.make("list", {}, () =>
-  Effect.gen(function* listHandler() {
-    const context = yield* optionalContext;
-    const jsonMode = yield* isJsonOutput;
+export const listCommand = Command.make(
+  "list",
+  { all: allContextsFlag },
+  ({ all }) =>
+    Effect.gen(function* listHandler() {
+      const context = yield* optionalContext;
+      const jsonMode = yield* isJsonOutput;
 
-    if (Option.isNone(context)) {
-      yield* listContexts(jsonMode);
-      return;
-    }
-    yield* listSecrets(context.value, jsonMode);
-  })
+      if (Option.isNone(context)) {
+        yield* listContexts(jsonMode, all);
+        return;
+      }
+      yield* listSecrets(context.value, jsonMode);
+    })
 ).pipe(Command.withDescription("List secrets in a context, or all contexts"));

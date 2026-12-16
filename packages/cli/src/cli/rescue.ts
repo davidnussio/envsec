@@ -271,6 +271,14 @@ const syncContext = Effect.fn("syncContext")(function* syncContext(
   context: RescueContext,
   options: { readonly force: boolean; readonly write: boolean }
 ) {
+  if (yield* SecretStore.isTrap(context.name)) {
+    return [...context.secrets.keys()].map((key): ImportOutcome => ({
+      context: context.name,
+      key,
+      message: "Reserved decoy context, choose another name",
+      status: "failed",
+    }));
+  }
   const existing = new Set(
     (yield* SecretStore.list(context.name)).map((item) => item.key)
   );

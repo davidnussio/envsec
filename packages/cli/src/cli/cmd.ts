@@ -61,10 +61,13 @@ const cmdRunCommand = Command.make(
         );
       }
 
-      const resolved = yield* resolveCommand(saved.command, ctx, { quiet });
+      const resolved = yield* resolveCommand(saved.command, ctx, {
+        operation: "cmd run",
+        quiet,
+      });
 
       const injectedEnv = inject
-        ? yield* fetchContextSecrets(ctx)
+        ? yield* fetchContextSecrets(ctx, "cmd run")
         : ({} as Record<string, string>);
 
       yield* executeCommand(resolved, injectedEnv);
