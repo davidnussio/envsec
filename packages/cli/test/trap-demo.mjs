@@ -30,12 +30,16 @@ try {
     "Isolated demo with synthetic data. Desktop and system notifications are disabled.\n"
   );
   run("-c", "example.dev", "add", "api.key", "-v", "demo-only");
-  const context = "aws.prod-admin";
-  show("trap", "add", context, "--template", "aws");
-  const normal = show("list");
-  assert.ok(!normal.includes(context));
-  const inventory = JSON.parse(show("--json", "list", "--all"));
-  assert.ok(inventory.some((row) => row.context === context));
+  const hidden = "github.private";
+  show("trap", "add", hidden, "--template", "github");
+  assert.ok(!show("list").includes(hidden));
+  show("trap", "add", "aws.prod-admin", "--template", "aws", "--visible");
+  const inventory = JSON.parse(show("--json", "list"));
+  assert.deepEqual(inventory, [
+    { context: "aws.prod-admin", count: 2 },
+    { context: "example.dev", count: 1 },
+  ]);
+  const [{ context }] = inventory;
   show("-c", context, "list");
   const log = () => JSON.parse(run("--json", "trap", "log"));
   assert.ok(log().every((event) => event.kind !== "read"));
@@ -54,7 +58,8 @@ try {
   assert.ok(!JSON.stringify(events).includes(value));
   show("trap", "log");
   show("trap", "remove", context);
-  assert.ok(!show("list", "--all").includes(context));
+  show("trap", "remove", hidden);
+  assert.ok(!show("list").includes(context));
 } finally {
   rmSync(directory, { force: true, recursive: true });
 }

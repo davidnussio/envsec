@@ -335,7 +335,9 @@ test("metadata-only browsing excludes decoys from diagnostics and does not trigg
     assert.deepEqual(yield* store.listContexts("cli"), [
       { context: "db.prod", count: 1 },
     ]);
-    assert.equal((yield* store.listContexts("all")).length, 2);
+    assert.deepEqual(yield* store.searchContexts("*.prod", "cli"), [
+      { context: "db.prod", count: 1 },
+    ]);
     assert.equal(
       (yield* store.getMetadata("app.prod", "stripe.secret.key")).key,
       "stripe.secret.key"

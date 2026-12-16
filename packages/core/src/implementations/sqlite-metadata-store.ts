@@ -190,9 +190,9 @@ const make = Effect.gen(function* make() {
         SELECT env FROM secrets WHERE env GLOB ?
         UNION ALL
         SELECT env FROM trap_keys JOIN traps ON traps.context = trap_keys.env
-        WHERE env GLOB ? AND (? = 'all' OR (? = 'cli' AND visible = 1))
+        WHERE env GLOB ? AND ? = 'cli' AND visible = 1
       ) GROUP BY env ORDER BY env`,
-      [pattern, pattern, scope, scope]
+      [pattern, pattern, scope]
     ).map((row) => ({ context: row.env, count: row.count }));
 
   return MetadataStore.of({

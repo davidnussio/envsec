@@ -8,7 +8,7 @@ import type {
   SecretNotFoundError,
 } from "../errors.js";
 
-export type ContextScope = "ordinary" | "cli" | "all";
+export type ContextScope = "ordinary" | "cli";
 
 type Query<A> = Effect.Effect<A, MetadataStoreError>;
 

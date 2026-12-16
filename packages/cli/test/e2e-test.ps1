@@ -1133,7 +1133,8 @@ if ($env:ENVSEC_E2E_ISOLATED -eq "1") {
     Assert-Contains "trap: armed" "hidden" (Run-Ok @("trap","add",$lure,"--template","aws"))
     Assert-NotContains "trap: hidden" $lure (Run-Ok @("--json","list"))
     Assert-NotContains "trap: hidden in search" $lure (Run-Ok @("search","e2e-*"))
-    Assert-Contains "trap: full inventory" $lure (Run-Ok @("list","--all"))
+    Assert-NotContains "list: no alternate inventory" "--all" (Run-Ok @("list","--help"))
+    Assert-NotContains "search: no alternate inventory" "--all" (Run-Ok @("search","--help"))
     Assert-Contains "trap: admin listing" $lure (Run-Ok @("trap","list"))
     Assert-NotContains "trap: completion" $lure (Run-Ok @("__complete","contexts"))
     Assert-NotContains "trap: no false positives" '"kind":"read"' (Run-Ok @("--json","trap","log"))
@@ -1144,7 +1145,7 @@ if ($env:ENVSEC_E2E_ISOLATED -eq "1") {
     Assert-Contains "trap: logged get" '"operation":"get"' $events
     Assert-NotContains "trap: no value in log" $value $events
     Assert-Contains "trap: remove" "Removed decoy" (Run-Ok @("trap","remove",$lure))
-    Assert-NotContains "trap: retired" $lure (Run-Ok @("list","--all"))
+    Assert-Eq "trap: retired" "[]" (Run-Ok @("--json","-c",$lure,"list"))
 }
 
 # ─── 22. CLEANUP & VERIFY ────────────────────────────────────────────────────

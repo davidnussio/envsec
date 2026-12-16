@@ -193,7 +193,7 @@ envsec -c myapp.dev rename old.key existing.key --force
 envsec -c myapp.dev list
 ```
 
-### List all contexts
+### List contexts
 
 ```bash
 # Without --context, lists visible contexts with secret counts
@@ -215,10 +215,9 @@ envsec search "myapp.*"
 `trap add` creates an isolated, read-only context with synthetic values. Choose an unused name. Values live under a separate random account in the OS credential store. envsec never mixes a decoy into another context automatically.
 
 ```bash
-envsec trap add aws.prod-admin --template aws
-envsec list                              # Ordinary contexts
-envsec list --all                        # Includes hidden contexts
-envsec search 'aws.*' --all
+envsec trap add aws.prod-admin --template aws --visible
+envsec list                              # Includes aws.prod-admin like any other context
+envsec search 'aws.*'
 envsec -c aws.prod-admin list            # Only key names, no read alert
 envsec -c aws.prod-admin get aws.access.key.id > /dev/null
 envsec trap log                          # Look for a read event
@@ -235,7 +234,7 @@ envsec trap remove aws.prod-admin        # Retire this decoy, keep its history
 | `stripe`        | `stripe.secret.key`                          |
 | `postgres`      | `database.url`                               |
 
-**Discovery.** Hidden contexts stay out of ordinary CLI listings and searches, including JSON. Humans and automated clients see the same inventory. A program that only runs `list` will miss a hidden decoy. A program using `list --all` or an explicit name can find it. To include a decoy in ordinary CLI listings and searches, create it with `--visible`. Both modes stay out of context pickers, shell completions and `doctor`.
+**Discovery.** Hidden contexts stay out of ordinary CLI listings and searches, including JSON. Humans and automated clients see the same inventory. A program can read a hidden decoy if it knows its name. To make a decoy discoverable through ordinary `list` and `search` results, create it with `--visible`. The output uses the same fields and formatting as other contexts. Both modes stay out of context pickers, shell completions and `doctor`.
 
 **Alerts.** Reading a value through the CLI, SDK or TUI records a `read` event before returning the value. Listing keys is silent. Explicitly selecting a decoy for `env`, `run --inject`, `shell`, `share` or export will deliver synthetic values. Keep decoys out of application configs. Copy, move and rename can trigger a read before the write is rejected. envsec blocks writing an active decoy value back into this database. `rescue` preserves plaintext on a context conflict.
 

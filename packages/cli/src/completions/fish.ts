@@ -238,7 +238,6 @@ complete -c envsec -n '__envsec_using_command trap; and not __fish_seen_subcomma
 complete -c envsec -n '__envsec_using_command trap; and __fish_seen_subcommand_from add' -l template -x -a 'aws github stripe postgres'
 complete -c envsec -n '__envsec_using_command trap; and __fish_seen_subcommand_from add' -l visible -d 'Show in CLI listings'
 complete -c envsec -n '__envsec_using_command trap; and __fish_seen_subcommand_from add' -l stdin -d 'Read AWS canary JSON'
-complete -c envsec -n '__envsec_using_command list; or __envsec_using_command search' -l all -d 'Include hidden contexts'
 
 # cmd subcommands
 complete -c envsec -n '__envsec_using_command cmd; and __envsec_cmd_needs_sub' -a run -d 'Run a saved command'

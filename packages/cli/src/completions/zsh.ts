@@ -104,10 +104,9 @@ _envsec() {
                         '1:key:_envsec_keys'
                     ;;
                 search)
-                    _arguments '--all[Include hidden contexts]' '1:pattern:'
+                    _arguments '1:pattern:'
                     ;;
                 list)
-                    _arguments '--all[Include hidden contexts]'
                     ;;
                 trap)
                     _arguments '1:action:(add list log remove test)' '2:name:' \\

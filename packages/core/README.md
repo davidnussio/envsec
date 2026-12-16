@@ -31,7 +31,7 @@ Built with [Effect 4](https://effect.website) (`effect@4.0.0`) using the layered
 
 ## Local decoys
 
-The SQLite implementation supplies a decoy registry and a bounded local event log. `SecretStore.listContexts()` excludes decoys from routine maintenance. Pass `"cli"` to include visible decoys or `"all"` to include hidden ones too. Explicit `SecretStore.get` calls on decoys record read events. Values are kept in a separate credential-store service. Direct reads through a native adapter cannot be monitored. Custom metadata stores without the optional `traps` repository continue to support ordinary secrets.
+The SQLite implementation supplies a decoy registry and a bounded local event log. `SecretStore.listContexts()` excludes decoys from routine maintenance. Pass `"cli"` to include visible decoys. Hidden decoys remain accessible by explicit name. Explicit `SecretStore.get` calls on decoys record read events. Values are kept in a separate credential-store service. Direct reads through a native adapter cannot be monitored. Custom metadata stores without the optional `traps` repository continue to support ordinary secrets.
 
 ## Supported Platforms
 

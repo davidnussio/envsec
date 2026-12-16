@@ -15,13 +15,14 @@ La demo crea un database temporaneo e un portachiavi simulato, entrambi eliminat
 
 | Prova eseguita | Cosa vedrai | Evento |
 | --- | --- | --- |
-| Creazione di `aws.prod-admin` | Conferma con `hidden` | `admin` |
+| Creazione di `github.private` | Conferma con `hidden` | `admin` |
 | `envsec list` | Solo `example.dev` | Nessuno |
-| `envsec --json list --all` | Entrambi i contesti | Nessuno |
+| Creazione di `aws.prod-admin` con `--visible` | Conferma con `visible` | `admin` |
+| `envsec --json list` | `aws.prod-admin` ed `example.dev`, entrambi con nome e numero di chiavi | Nessuno |
 | `envsec -c aws.prod-admin list` | I nomi delle due chiavi AWS | Nessuno |
 | `envsec -c aws.prod-admin get aws.access.key.id` | La demo scarta il valore | `read` |
-| `envsec trap log` | Ultima lettura, poi creazione | Nessuno |
-| `envsec trap remove aws.prod-admin` | Conferma della rimozione | `admin` |
+| `envsec trap log` | Ultima lettura, poi le due creazioni | Nessuno |
+| `envsec trap remove` per ciascuna esca | Conferma della rimozione | `admin` |
 
 Se tutto funziona, l'ultima riga inizia con `Demo passed`.
 
@@ -31,7 +32,7 @@ Se tutto funziona, l'ultima riga inizia con `Demo passed`.
 
 **Per intercettare un inventario automatico** puoi aggiungere `--visible` alla creazione. In questo caso anche `list` e `search` della CLI mostrano il nome, senza contrassegni, a chiunque li esegua. La TUI e il completamento continuano a ometterlo. Scegli un nome che sai di non usare e che non corrisponda a un progetto reale.
 
-Un bot vede gli stessi risultati che vedi tu. Un agente che si limita a `list` non troverà un'esca nascosta. Potrebbe invece chiedere l'inventario completo con `list --all`, trovare un riferimento al nome in un appunto di prova oppure conoscere già il nome. Solo quando chiede un valore, ad esempio con `get`, `env` o l'SDK, scatta una segnalazione di lettura. Anche una tua lettura volontaria la fa scattare.
+Un bot vede gli stessi risultati che vedi tu. Un agente che si limita a `list` non troverà un'esca nascosta. Nella demo l'agente trova `aws.prod-admin` con un normale `list` perché l'esca è visibile. Per leggere `github.private` dovrebbe già conoscerne il nome, per esempio da un appunto di prova. Solo quando chiede un valore, ad esempio con `get`, `env` o l'SDK, scatta una segnalazione di lettura. Anche una tua lettura volontaria la fa scattare.
 
 ## 3. Prova le notifiche vere su macOS o Linux
 
@@ -49,7 +50,6 @@ Il blocco seguente usa la CLI compilata, un database temporaneo e **una sola voc
   prova_envsec trap add aws.demo-admin --template aws
   trap 'prova_envsec trap remove aws.demo-admin && rm -rf "$demo_dir"' EXIT
   prova_envsec list
-  prova_envsec list --all
   prova_envsec -c aws.demo-admin list
   prova_envsec -c aws.demo-admin get aws.access.key.id > /dev/null
   prova_envsec trap log
@@ -70,10 +70,10 @@ Il comando `get` restituisce il valore sintetico. Il reindirizzamento lo scarta 
 
 ## 5. Attivarla in modo permanente
 
-Dopo la prova, esegui dalla radice del repository solo i comandi che ti servono. Questi usano il database configurato per il tuo utente.
+Dopo la prova, esegui dalla radice del repository solo i comandi che ti servono. Questi usano il database configurato per il tuo utente. Ometti `--visible` se vuoi tenere l'esca fuori dagli elenchi.
 
 ```bash
-node packages/cli/dist/main.js trap add aws.prod-admin --template aws
+node packages/cli/dist/main.js trap add aws.prod-admin --template aws --visible
 node packages/cli/dist/main.js trap list
 node packages/cli/dist/main.js trap log
 ```

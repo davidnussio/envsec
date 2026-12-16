@@ -1502,8 +1502,12 @@ if [[ "$ENVSEC_E2E_ISOLATED" == "1" ]]; then
   assert_contains "trap: armed" "hidden" "$out"
   assert_not_contains "trap: hidden in list" "$lure" "$(run_ok --json list)"
   assert_not_contains "trap: hidden in search" "$lure" "$(run_ok search 'e2e-*')"
-  assert_contains "trap: full inventory" "$lure" "$(run_ok --json list --all)"
-  assert_contains "trap: search with --all" "$lure" "$(run_ok search 'e2e-*' --all)"
+  ec=0
+  run_ok --json list --all >/dev/null || ec=$?
+  assert_exit "list: rejects --all" "1" "$ec"
+  ec=0
+  run_ok search 'e2e-*' --all >/dev/null || ec=$?
+  assert_exit "search: rejects --all" "1" "$ec"
   assert_contains "trap: admin listing" "$lure" "$(run_ok trap list)"
   assert_not_contains "trap: completion contexts" "$lure" "$(run_ok __complete contexts)"
   assert_eq "trap: completion keys" "" "$(run_ok __complete keys "$lure")"
@@ -1539,10 +1543,11 @@ if [[ "$ENVSEC_E2E_ISOLATED" == "1" ]]; then
   assert_contains "trap: reject overwrite" "read-only" "$(run_all -c "$lure" add other -v nope)"
   assert_contains "trap: reject duplicate" "already in use" "$(run_all trap add "$lure")"
   assert_contains "trap: remove" "Removed decoy" "$(run_ok trap remove "$lure")"
-  assert_not_contains "trap: retired" "$lure" "$(run_ok list --all)"
+  assert_eq "trap: retired" "[]" "$(run_ok --json -c "$lure" list)"
   assert_contains "trap: retained audit" '"operation":"trap remove"' "$(run_ok --json trap log)"
   run_ok trap add "$lure" --visible --template github >/dev/null
   assert_contains "trap: opt-in public listing" "$lure" "$(run_ok list)"
+  assert_eq "trap: same JSON as ordinary search results" '[{"context":"e2e-decoy.dev","count":1}]' "$(run_ok --json search "$lure")"
   assert_not_contains "trap: public trap excluded from completion" "$lure" "$(run_ok __complete contexts)"
   run_ok trap remove "$lure" >/dev/null
   ec=0

@@ -13,13 +13,6 @@ const contextFlag = Options.String("context").pipe(
   Options.optional
 );
 
-export const allContextsFlag = Options.Boolean("all").pipe(
-  Options.withDescription(
-    "Include hidden contexts when browsing context names"
-  ),
-  Options.withDefault(false)
-);
-
 const debugFlag = Options.Boolean("debug").pipe(
   Options.withAlias("d"),
   Options.withDescription("Enable debug logging"),

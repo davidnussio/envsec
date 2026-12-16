@@ -136,7 +136,7 @@ _envsec_completions() {
                 opts="-y -h --yes --all --help"
                 ;;
             search|list)
-                opts="--all -h --help"
+                opts="-h --help"
                 ;;
             trap)
                 opts="--template --visible --stdin -h --help"
