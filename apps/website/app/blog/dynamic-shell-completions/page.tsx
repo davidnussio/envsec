@@ -244,16 +244,16 @@ const SUPPORT_COLUMNS = [
 const SUPPORT_ROWS = [
   ["Contexts after -c / --context", "yes", "yes", "yes"],
   ["Contexts after --to (move, copy)", "yes", "yes", "yes"],
-  ["Keys from -c on the command line", "yes", "fixed in 1.1.3", "yes"],
+  ["Keys from -c on the command line", "yes", "fixed in 1.2.0", "yes"],
   ["Keys from exported ENVSEC_CONTEXT", "yes", "yes", "yes"],
-  ["Keys with --context=value", "fixed in 1.1.3", "fixed in 1.1.3", "no"],
-  ["Saved commands for cmd run", "fixed in 1.1.3", "yes", "yes"],
-  ["Saved commands for cmd delete", "fixed in 1.1.3", "yes", "fixed in 1.1.3"],
+  ["Keys with --context=value", "fixed in 1.2.0", "fixed in 1.2.0", "no"],
+  ["Saved commands for cmd run", "fixed in 1.2.0", "yes", "yes"],
+  ["Saved commands for cmd delete", "fixed in 1.2.0", "yes", "fixed in 1.2.0"],
   [
     "Values from the --db database",
-    "fixed in 1.1.3",
-    "fixed in 1.1.3",
-    "fixed in 1.1.3",
+    "fixed in 1.2.0",
+    "fixed in 1.2.0",
+    "fixed in 1.2.0",
   ],
 ] as const;
 
@@ -277,7 +277,7 @@ const DynamicShellCompletionsPost = () => (
       has to ask envsec for them on every Tab press. This post walks through how
       that works in bash, zsh and fish, what each shell makes awkward, and the
       bugs I found while testing the scripts for this article. They are fixed in
-      envsec 1.1.3; the snippets below show the scripts as they were when I
+      envsec 1.2.0; the snippets below show the scripts as they were when I
       found them.
     </P>
 
@@ -383,7 +383,7 @@ const DynamicShellCompletionsPost = () => (
       <li>
         <Strong>bash version.</Strong> <Mono>-o nosort</Mono> needs bash 4.4 or
         newer. The <Mono>/bin/bash</Mono> that ships with macOS is 3.2, rejects
-        the option, and until 1.1.3 that left envsec with no completion at all.
+        the option, and until 1.2.0 that left envsec with no completion at all.
         The script now retries without <Mono>nosort</Mono>, so bash 3.2 gets
         completions in alphabetical order instead.
       </li>
@@ -396,7 +396,7 @@ const DynamicShellCompletionsPost = () => (
     <P>
       With <Mono>--context=myapp.dev</Mono> the loop read <Mono>=</Mono> as the
       context, asked for the keys of a context called <Mono>=</Mono>, got
-      nothing back and fell through to file names. Since 1.1.3 the loop skips
+      nothing back and fell through to file names. Since 1.2.0 the loop skips
       the <Mono>=</Mono> word, and also handles bash 3.2, which keeps{" "}
       <Mono>--context=myapp.dev</Mono> as a single word.
     </P>
@@ -407,7 +407,7 @@ const DynamicShellCompletionsPost = () => (
       first matching branch. <Mono>subcmd</Mono> is never set, and{" "}
       <Mono>envsec cmd run &lt;Tab&gt;</Mono> offers{" "}
       <Mono>run search list delete</Mono> again instead of your saved commands.
-      I found this while writing the post. 1.1.3 looks for the <Mono>cmd</Mono>{" "}
+      I found this while writing the post. 1.2.0 looks for the <Mono>cmd</Mono>{" "}
       subcommand in a separate step, after the top-level one is known.
     </P>
 
@@ -445,14 +445,14 @@ const DynamicShellCompletionsPost = () => (
       completion.
     </P>
     <P>
-      The fix, in 1.1.3, is to copy the context out of <Mono>opt_args</Mono>{" "}
+      The fix, in 1.2.0, is to copy the context out of <Mono>opt_args</Mono>{" "}
       before the nested call and read the copy, which works because zsh
       functions see the locals of their callers. <Mono>(Q)</Mono> removes any
       quoting the user typed around the name:
     </P>
     <CodeBlock code={ZSH_FIX} language="zsh" />
     <P>
-      Before 1.1.3, key completion in zsh worked only with an exported{" "}
+      Before 1.2.0, key completion in zsh worked only with an exported{" "}
       <Mono>ENVSEC_CONTEXT</Mono>. The same release also declares the{" "}
       <Mono>--context</Mono> and <Mono>--db</Mono> specs as{" "}
       <Mono>--context=</Mono> and <Mono>--db=</Mono>, so <Mono>_arguments</Mono>{" "}
@@ -479,7 +479,7 @@ const DynamicShellCompletionsPost = () => (
       small bug: <Mono>envsec cmd delete &lt;Tab&gt;</Mono> mixed secret keys
       into the saved command names, because the condition for the top-level{" "}
       <Mono>delete</Mono> command also matched when <Mono>delete</Mono> came
-      after <Mono>cmd</Mono>. Since 1.1.3 the condition compares against the
+      after <Mono>cmd</Mono>. Since 1.2.0 the condition compares against the
       first subcommand on the line only, skipping the values of global options.
     </P>
 
@@ -513,7 +513,7 @@ const DynamicShellCompletionsPost = () => (
       It is rebuilt after every command that can change names (<Mono>add</Mono>,{" "}
       <Mono>delete</Mono>, <Mono>load</Mono>, <Mono>rescue</Mono>,{" "}
       <Mono>cmd</Mono>, <Mono>rename</Mono>, <Mono>move</Mono>,{" "}
-      <Mono>copy</Mono>, <Mono>secret</Mono> and, since 1.1.3, <Mono>tui</Mono>
+      <Mono>copy</Mono>, <Mono>secret</Mono> and, since 1.2.0, <Mono>tui</Mono>
       ), and after any completion that misses it. Here is what the two paths
       cost:
     </P>
@@ -534,11 +534,11 @@ const DynamicShellCompletionsPost = () => (
         <Strong>Staleness.</Strong> Only CLI commands refresh the cache. Secrets
         added from the SDK in an existing context may not show up in completions
         until the 60-minute TTL expires or you run a CLI command that refreshes
-        it. Before 1.1.3 the same was true of <Mono>envsec tui</Mono>, which now
+        it. Before 1.2.0 the same was true of <Mono>envsec tui</Mono>, which now
         refreshes the cache when it exits.
       </li>
       <li>
-        <Strong>--db.</Strong> Before 1.1.3 the scripts called{" "}
+        <Strong>--db.</Strong> Before 1.2.0 the scripts called{" "}
         <Mono>envsec __complete</Mono> without your <Mono>--db</Mono> flag, so
         completions came from the default database. They now pass it along, in
         both the <Mono>--db path</Mono> and <Mono>--db=path</Mono> forms. An
@@ -561,7 +561,7 @@ const DynamicShellCompletionsPost = () => (
     <DataTable columns={SUPPORT_COLUMNS} rows={SUPPORT_ROWS} />
     <P>
       The scripts also used to register completions for <Mono>esec</Mono>, a
-      name envsec doesn&apos;t install. 1.1.3 drops it. The bash and fish
+      name envsec doesn&apos;t install. 1.2.0 drops it. The bash and fish
       scripts now have tests that source them in a real shell against a stub{" "}
       <Mono>envsec</Mono>, so the bugs above stay fixed.
     </P>

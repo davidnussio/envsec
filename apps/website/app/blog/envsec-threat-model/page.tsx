@@ -199,7 +199,7 @@ const ThreatModelPost = () => (
       With <Mono>/bin/sh</Mono>, a value containing <Mono>;</Mono> or{" "}
       <Mono>$(…)</Mono> is expanded as data, not run. An unquoted reference is
       still split on whitespace, so quote your placeholders. On Windows, since
-      envsec 1.1.3, the reference is <Mono>!VAR!</Mono> and the command runs
+      envsec 1.2.0, the reference is <Mono>!VAR!</Mono> and the command runs
       under <Mono>cmd /v:on</Mono>: delayed expansion happens after{" "}
       <Mono>cmd.exe</Mono> has parsed the line, so <Mono>&amp;</Mono> and{" "}
       <Mono>|</Mono> in a value stay literal. Earlier versions used{" "}
@@ -228,7 +228,7 @@ const ThreatModelPost = () => (
     <P>
       <Mono>env-file</Mono> writes a plaintext <Mono>.env</Mono>, which is what
       envsec exists to avoid; it is there as a bridge for tools that only read
-      files. Since envsec 1.1.3 it creates the file with mode <Mono>0600</Mono>{" "}
+      files. Since envsec 1.2.0 it creates the file with mode <Mono>0600</Mono>{" "}
       and tightens an existing file it overwrites; earlier versions used the
       default permissions from your umask, typically <Mono>0644</Mono>, which
       other local users can read. envsec records the path, and{" "}

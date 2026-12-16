@@ -108,7 +108,7 @@ const setR = await exec("secret-tool", [
 // secret-tool store reads from stdin — we can't easily pipe here,
 // so just check if the tool is callable`;
 
-const DOCTOR_FIX = `// 1.1.3: stdin is always closed, and a probe can't run forever
+const DOCTOR_FIX = `// 1.2.0: stdin is always closed, and a probe can't run forever
 const running = execFileAsync(cmd, args, { timeout: EXEC_TIMEOUT_MS });
 running.child.stdin?.on("error", ignoreStreamError);
 running.child.stdin?.end(stdin);
@@ -350,7 +350,7 @@ const TestingKeychainsInCiPost = () => (
       program that reads until end of file waits forever. The real Linux adapter
       does write the value and close stdin, which is why the rest of the Linux
       suite never hung. So the hang wasn&apos;t specific to CI, and the honest
-      fix was in <Mono>doctor</Mono>, not in the test script. In envsec 1.1.3
+      fix was in <Mono>doctor</Mono>, not in the test script. In envsec 1.2.0
       the probe writes its value, closes stdin, reads the value back and clears
       the item, like the macOS branch always did:
     </P>
@@ -431,7 +431,7 @@ const TestingKeychainsInCiPost = () => (
       </li>
       <li>
         <Mono>share</Mono> is untested on Windows, and <Mono>doctor</Mono> was
-        untested on Linux until 1.1.3.
+        untested on Linux until 1.2.0.
       </li>
     </List>
 

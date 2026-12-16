@@ -263,7 +263,7 @@ const NoEmojiPost = () => (
     </P>
     <CodeBlock code={PIPED_OUTPUT} language="text" />
     <P>
-      Two rough edges I found while checking this, both fixed in envsec 1.1.3.{" "}
+      Two rough edges I found while checking this, both fixed in envsec 1.2.0.{" "}
       <Mono>FORCE_COLOR=0</Mono> used to force colour on, because the check only
       tested for a non-empty string, while libraries such as{" "}
       <ExternalLink href="https://github.com/chalk/supports-color">
