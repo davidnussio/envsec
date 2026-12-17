@@ -20,13 +20,13 @@ export default function DocsOGImage() {
       }}
     >
       <svg
+        aria-hidden="true"
         fill="none"
         height="64"
-        viewBox="0 0 80 80"
+        viewBox="-3 3 86 86"
         width="64"
         xmlns="http://www.w3.org/2000/svg"
       >
-        <title>envsec shield icon</title>
         <path
           d="M40 8L16 20v16c0 22 10.2 42.5 24 48 13.8-5.5 24-26 24-48V20L40 8z"
           fill="rgba(16,185,129,0.15)"
