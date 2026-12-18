@@ -626,7 +626,7 @@ We believe in being upfront about what envsec does not yet cover. These are real
 
 **Linux headless environments.** On Linux, envsec depends on an active D-Bus session and a keyring daemon (e.g. `gnome-keyring-daemon`). In containers or headless servers without a graphical session, the keyring may be unavailable or may store secrets with weaker protection.
 
-**Values briefly appear in the process list on macOS and Windows.** Storing a secret runs `security` (macOS) or `powershell.exe` (Windows) with the base64-encoded value as a command-line argument, so it is visible in `ps` or Task Manager for as long as that write runs. On Linux the value goes to `secret-tool` on stdin instead. Separately, a `{key}` placeholder used as a program argument (e.g. `curl {api.url}`) is expanded by the shell into that program's arguments, which `ps` shows.
+**Secrets over about 2.9 KB briefly appear in the process list on macOS.** Storing a secret sends the value on stdin to `security` (macOS), `powershell.exe` (Windows) or `secret-tool` (Linux). A larger secret does not fit on one `security -i` command line, so on macOS it still goes as a command-line argument, visible in `ps` for as long as that write runs, and envsec prints a warning. Separately, a `{key}` placeholder used as a program argument (e.g. `curl {api.url}`) is expanded by the shell into that program's arguments, which `ps` shows.
 
 **Child processes inherit secrets.** Secrets injected by `run`, `cmd run` and `shell` are environment variables, so every process the child starts inherits them too.
 
