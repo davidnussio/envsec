@@ -1,6 +1,6 @@
 # `envsec shell` with files — Spec
 
-Status: experimental and not released. Everything below is implemented on this branch, except `--remove-plaintext` and the shell completions, which are the next step. Replaces the approach of `credential-command-spec.md`.
+Status: experimental and not released. Everything below is implemented. Replaces the approach of `credential-command-spec.md`.
 
 Lines marked _observed_ were checked with fake credentials on macOS 27.3 with kubectl 1.37.4 and OpenSSH 10.6, unless stated otherwise.
 
@@ -223,6 +223,8 @@ With a fake `kubectl` and an isolated keychain, on macOS and Linux:
 - no credential and no token in the session directory
 - the directory is gone after `exit` and after SIGTERM
 - `ssh-add -l` lists the keys inside, a key with a passphrase signs, and the agent is gone afterwards
+- `--remove-plaintext` deletes the original only after a successful add, refuses `--kube-context`, writes a missing `.pub` and names the key files a kubeconfig points to
+- bash and fish complete the `file` commands and the stored names
 - `env` does not contain files
 
 Manual before release: interactive bash, zsh and fish with Ctrl-C and a closed terminal window; a real cluster; `git push`; k9s.
@@ -232,6 +234,6 @@ Manual before release: interactive bash, zsh and fish with Ctrl-C and a closed t
 ## Delivery
 
 1. **Base**: `file add|list|export|rm`, the session, kubectl and SSH in the shell. Done.
-2. **Next**: `--remove-plaintext`, completions for `file`, README.
+2. **Removing the originals**: `--remove-plaintext`, completions for `file`, README. Done.
 3. **Trial**, then a release marked experimental.
 4. **Later, if needed**: files in `run` and `cmd run`; Docker and Git over HTTPS.
