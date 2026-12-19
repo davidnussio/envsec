@@ -23,6 +23,7 @@ Secure environment secrets management using native OS credential stores.
 - Load secrets from `.env` or JSON files (with conflict detection)
 - Rescue every plaintext `.env` file in a directory tree into the keychain (`envsec rescue ~/projects --import`)
 - Share secrets encrypted with GPG for team members
+- Use a kubeconfig and SSH keys only inside `envsec shell`, with no credential in clear on disk (experimental)
 - Interactive terminal UI (`envsec tui`) for managing secrets without memorizing commands
 
 ## Packages
@@ -591,6 +592,49 @@ envsec -c myapp.dev shell --quiet
 
 The variable `ENVSEC_CONTEXT` is always set inside the session, so you can reference it in scripts or prompt customizations.
 
+### Use a kubeconfig and SSH keys only inside the shell (experimental)
+
+Store a kubeconfig or an SSH private key in a context. From then on it exists only inside `envsec shell`: never in clear on disk, and nowhere to be found from an ordinary terminal. Not available on Windows.
+
+```bash
+# Once: store them, and delete the originals when the stored copy is checked
+envsec -c acme.prod file add ~/.kube/config --remove-plaintext
+envsec -c acme.prod file add ~/.ssh/id_ed25519 --remove-plaintext
+
+# Every day
+envsec -c acme.prod shell
+kubectl get pods      # works
+git push              # works
+exit                  # everything is gone
+```
+
+- `file add <path>` — Store a kubeconfig or an SSH private key. The type is detected from the content
+  - `--name`, `-n` — Name to store it under (default: `kubeconfig`, or the file name of the key)
+  - `--kube-context` — Store only this context of the kubeconfig
+  - `--force`, `-f` — Replace a file with the same name
+  - `--remove-plaintext` — Delete the original once the stored copy is checked. The `.pub` file of an SSH key stays
+- `file list` — List the files of a context, or of every context. Supports `--json`
+- `file export <name> --output <path>` — Write a file back to disk, in clear
+- `file rm <name>` — Delete a stored file. `--yes` skips the confirmation
+- `shell --no-files` — Open the shell without the files
+
+Inside the shell:
+
+- `KUBECONFIG` points to a generated kubeconfig with no credential in it. kubectl, helm and the other clients ask envsec at every command, and envsec answers only to programs started inside that shell.
+- `SSH_AUTH_SOCK` points to an SSH agent that holds your keys and ends with the shell.
+
+Without `--remove-plaintext` the original stays where it is, readable by every program you run. `file add` says so, and how to remove it.
+
+This is a basic protection, not a vault:
+
+- It keeps credentials away from scripts that sweep the disk (`~/.ssh`, `~/.kube/config`) and from whatever runs in an ordinary terminal.
+- A program that knows envsec can still run `envsec -c acme.prod shell` or `file export` itself.
+- Programs started inside the shell can use kubectl and SSH. While the shell is open, a program that finds the agent socket can sign with your keys.
+- A kubeconfig keeps its own `exec` plugins (cloud providers) and proxy settings as they are.
+- If the startup files of your shell set `KUBECONFIG` or `SSH_AUTH_SOCK`, as a fish configuration can, their value replaces the one of the session.
+
+The design, and what was left out of it, is in [shell-files-spec.md](shell-files-spec.md).
+
 ### Load secrets from a .env or JSON file
 
 Import secrets from a `.env` or JSON file into a context.
@@ -839,6 +883,7 @@ What gets completed dynamically:
 - Secret key arguments (`get`, `add`, `delete`, `rename`, `secret`) and the key/pattern argument of `move` and `copy` — lists keys for the current context
 - `move` / `copy` `--to` — lists contexts
 - `cmd run` / `cmd delete` — lists saved command names
+- `file export` / `file rm` — lists the files stored in the current context
 - Subcommands, flags, and static choices (shells, etc.) are also completed
 
 ## Comparison

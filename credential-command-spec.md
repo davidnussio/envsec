@@ -1,6 +1,6 @@
 # `envsec credential` — Implementation Spec
 
-Status: draft, nothing implemented. Protocol behavior marked _observed_ was checked on macOS with Docker CLI 29.9.2 and kubectl 1.37.4, using fake credentials.
+Status: superseded by `shell-files-spec.md`, nothing implemented. The Docker and kubectl protocol notes are still valid. Protocol behavior marked _observed_ was checked on macOS with Docker CLI 29.9.2 and kubectl 1.37.4, using fake credentials.
 
 ## Overview
 
