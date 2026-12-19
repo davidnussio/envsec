@@ -11,6 +11,7 @@ import {
   rmSync,
 } from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import {
   FileAccessError,
@@ -210,7 +211,10 @@ const removeKey = Effect.fnUntraced(function* removeKey(
     .pipe(Effect.ignore);
 });
 
-/** Store `secret`, replacing a file of the same name, and read it back. */
+/**
+ * Store `secret`, replacing a file of the same name. It is read back and
+ * compared: after this, the original can go.
+ */
 export const saveFile = Effect.fn("saveFile")(function* saveFile(
   context: string,
   name: string,
@@ -249,7 +253,13 @@ export const saveFile = Effect.fn("saveFile")(function* saveFile(
       })
     );
   }).pipe(Effect.tapError(() => removeKey(context, name, id)));
-  yield* openFile(context, name);
+  const stored = yield* openFile(context, name);
+  if (!isDeepStrictEqual(stored.secret, secret)) {
+    return yield* new FileAccessError({
+      message: `The stored copy of file "${name}" does not match the original`,
+      path: target,
+    });
+  }
   if (previous) {
     yield* removeKey(context, name, previous.id);
   }

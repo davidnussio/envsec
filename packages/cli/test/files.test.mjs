@@ -194,7 +194,7 @@ const succeed = (result) => {
   return result.stdout;
 };
 
-const withSandbox = async (run) => {
+const withSandbox = async (run, config = kubeconfig) => {
   const directory = realpathSync(mkdtempSync(path.join(tmpdir(), "evs-test-")));
   const temporary = path.join(directory, "tmp");
   const tools = path.join(directory, "tools");
@@ -205,7 +205,7 @@ const withSandbox = async (run) => {
   // `file add` calls this one: it prints the kubeconfig as JSON.
   writeFileSync(
     path.join(tools, "kubectl"),
-    `#!/bin/sh\ncat <<'END'\n${JSON.stringify(kubeconfig)}\nEND\n`,
+    `#!/bin/sh\ncat <<'END'\n${JSON.stringify(config)}\nEND\n`,
     { mode: 0o755 }
   );
   // In the shell kubectl is a real executable (Node) that runs the plugin of
@@ -314,6 +314,79 @@ test("file commands store, list, export and delete", { skip }, async () => {
 });
 
 test(
+  "--remove-plaintext deletes the original only once it is stored",
+  { skip },
+  async () => {
+    await withSandbox(({ cli, directory }) => {
+      const source = path.join(directory, "config");
+      // One context of a file: the others would be lost with it.
+      const partial = cli(
+        "file",
+        "add",
+        source,
+        "--kube-context",
+        "x",
+        "--remove-plaintext"
+      );
+      assert.notEqual(partial.status, 0);
+      assert.match(partial.stderr, /--kube-context/u);
+      assert.ok(existsSync(source));
+      assert.equal(succeed(cli("--json", "file", "list")).trim(), "[]");
+
+      const kept = succeed(cli("file", "add", source, "--kube-context", "x"));
+      assert.match(kept, /is unchanged/u);
+      assert.match(kept, /delete-context x$/mu);
+      assert.match(kept, /delete-user 'token user'$/mu);
+
+      // An add that fails keeps the original.
+      const refused = cli("file", "add", source, "--remove-plaintext");
+      assert.notEqual(refused.status, 0);
+      assert.ok(existsSync(source));
+
+      const removed = succeed(
+        cli("file", "add", source, "--force", "--remove-plaintext")
+      );
+      assert.match(removed, /config removed/u);
+      assert.match(removed, /file export kubeconfig/u);
+      assert.ok(!existsSync(source));
+      const output = path.join(directory, "back");
+      succeed(cli("file", "export", "kubeconfig", "--output", output));
+      assert.deepEqual(JSON.parse(readFileSync(output, "utf-8")), kubeconfig);
+    });
+  }
+);
+
+test(
+  "--remove-plaintext names the key files a kubeconfig points to",
+  { skip },
+  async () => {
+    const keyFile = path.join(tmpdir(), `evs-client-${process.pid}.key`);
+    writeFileSync(keyFile, "KEY");
+    const user = {
+      "client-certificate-data": base64("CERT"),
+      "client-key": keyFile,
+      "client-key-data": base64("KEY"),
+    };
+    try {
+      await withSandbox(
+        ({ cli, directory }) => {
+          const source = path.join(directory, "config");
+          const removed = succeed(
+            cli("file", "add", source, "--remove-plaintext")
+          );
+          assert.ok(!existsSync(source));
+          assert.ok(removed.includes(`still on disk: ${keyFile}`), removed);
+          assert.ok(existsSync(keyFile));
+        },
+        { ...kubeconfig, users: [{ name: "cert", user }] }
+      );
+    } finally {
+      rmSync(keyFile, { force: true });
+    }
+  }
+);
+
+test(
   "kubectl gets its credential in the shell, and only with its token",
   { skip },
   async () => {
@@ -410,8 +483,15 @@ test(
           "-f",
           file,
         ]);
-        succeed(cli("file", "add", file));
-        rmSync(file);
+        // The public key is written again when it is missing.
+        const publicKey = readFileSync(`${file}.pub`, "utf-8");
+        if (name === "locked") {
+          rmSync(`${file}.pub`);
+        }
+        const added = succeed(cli("file", "add", file, "--remove-plaintext"));
+        assert.match(added, /removed/u);
+        assert.ok(!existsSync(file));
+        assert.equal(readFileSync(`${file}.pub`, "utf-8"), publicKey);
         const listing = execFileSync("ssh-keygen", ["-lf", `${file}.pub`]);
         return listing.toString().split(" ")[1];
       });

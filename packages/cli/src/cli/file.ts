@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import {
@@ -12,6 +12,7 @@ import {
 import { Console, Effect, Option } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 
+import type { FileSecretValue } from "../files/file-secret.js";
 import {
   fileExists,
   listFileContexts,
@@ -25,15 +26,25 @@ import {
 import type { StoredFile } from "../files/file-store.js";
 import {
   detectType,
+  externalKeyFiles,
   importKubeconfig,
   importSshKey,
   readSource,
 } from "../files/import-file.js";
+import { userOfContext } from "../session/kubeconfig.js";
+import { runTool } from "../session/run-tool.js";
+import { shellQuote } from "../session/ssh-key.js";
 import { readConfirmation } from "./prompt.js";
 import { isJsonOutput, optionalContext, requireContext } from "./root.js";
 
 const DEFAULT_KUBE_NAME = "kubeconfig";
 const TYPE_LABELS = { kube: "kubeconfig", ssh: "SSH key" } as const;
+const PUBLIC_KEY_MODE = 0o644;
+const PLAIN_WORD = /^[\w@%+=:,./-]+$/u;
+
+/** `text` as one word of a command the user can paste. */
+const word = (text: string): string =>
+  PLAIN_WORD.test(text) ? text : shellQuote(text);
 
 const nameArg = Argument.String("name").pipe(
   Argument.withDescription("Name shown by file list")
@@ -71,6 +82,93 @@ const requireFree = Effect.fn("requireFree")(function* requireFree(
   }
 });
 
+interface Imported {
+  /** Of an SSH key, as `ssh-keygen -y` prints it. */
+  readonly publicKey?: string;
+  readonly secret: FileSecretValue;
+}
+
+/** What to say when the original stays where it is. */
+const keptNotice = (options: {
+  readonly context: string;
+  readonly kubeContext: string | null;
+  readonly name: string;
+  readonly secret: FileSecretValue;
+  readonly source: string;
+}): string => {
+  const { context, kubeContext, name, secret, source } = options;
+  const lines = [
+    `${source} is unchanged and still readable by every program you run.`,
+  ];
+  if (kubeContext === null) {
+    lines.push(
+      `Remove it once the shell works: envsec -c ${context} file add ${word(source)} --name ${name} --force --remove-plaintext`
+    );
+  } else if (secret.type === "kube") {
+    const config = `kubectl config --kubeconfig ${word(source)}`;
+    const user = userOfContext(secret.config, kubeContext);
+    lines.push(
+      "To take this context out of it:",
+      `  ${config} delete-context ${word(kubeContext)}`,
+      ...(user ? [`  ${config} delete-user ${word(user)}`] : [])
+    );
+  }
+  return lines.map((line) => `  ${line}`).join("\n");
+};
+
+/**
+ * Delete the original of a file that is stored and checked. Of an SSH key
+ * only the private part goes: the public one stays, or SSH no longer knows
+ * which key of the agent to offer.
+ */
+const removeOriginal = Effect.fn("removeOriginal")(function* removeOriginal(
+  context: string,
+  name: string,
+  source: string,
+  { publicKey, secret }: Imported
+) {
+  // Asked while the kubeconfig is still there: kubectl reads it.
+  const keyFiles =
+    secret.type === "kube" ? yield* externalKeyFiles(source) : [];
+  const publicFile = `${source}.pub`;
+  yield* Effect.try({
+    catch: (error) =>
+      new FileAccessError({
+        message: `It is stored, but ${source} could not be deleted: ${error instanceof Error ? error.message : String(error)}`,
+        path: source,
+      }),
+    try: () => {
+      if (publicKey && !existsSync(publicFile)) {
+        writeFileSync(publicFile, `${publicKey}\n`, { mode: PUBLIC_KEY_MODE });
+      }
+      rmSync(source);
+    },
+  });
+  const kept = secret.type === "ssh" ? dim("  its .pub file stays") : "";
+  yield* Console.log(`${icons.trash} ${source} removed${kept}`);
+  if (secret.type === "ssh") {
+    // A key loaded earlier would stay usable in every terminal until logout.
+    const unloaded = yield* Effect.promise(() =>
+      runTool("ssh-add", ["-d", publicFile])
+    );
+    if (unloaded.exitCode === 0) {
+      yield* Console.log(
+        dim("  It was also removed from the SSH agent that was running.")
+      );
+    }
+  }
+  if (keyFiles.length > 0) {
+    yield* Console.log(
+      `${icons.warning} It named key files that are still on disk: ${keyFiles.join(", ")}`
+    );
+  }
+  yield* Console.log(
+    dim(
+      `  It now works only inside envsec shell: other terminals and editors no longer have it.\n  To get it back: envsec -c ${context} file export ${name} --output <path>`
+    )
+  );
+});
+
 const addCommand = Command.make(
   "add",
   // oxlint-disable-next-line sort-keys -- key order sets the argument/flag order in --help
@@ -94,11 +192,25 @@ const addCommand = Command.make(
       Flag.withDescription("Replace a file with the same name"),
       Flag.withDefault(false)
     ),
+    removePlaintext: Flag.Boolean("remove-plaintext").pipe(
+      Flag.withDescription(
+        "Delete the original once the stored copy is checked"
+      ),
+      Flag.withDefault(false)
+    ),
   },
-  ({ force, kubeContext, name, path: source }) =>
+  ({ force, kubeContext, name, path: source, removePlaintext }) =>
     Effect.gen(function* addFile() {
       yield* requireSupportedPlatform;
       const context = yield* requireContext;
+      const selected = Option.getOrNull(kubeContext);
+      if (removePlaintext && selected !== null) {
+        return yield* Effect.fail(
+          new Error(
+            `--remove-plaintext deletes the whole file, and --kube-context stores only "${selected}". Store it without --remove-plaintext: envsec then shows how to take that context out of the file`
+          )
+        );
+      }
       const content = yield* readSource(source);
       const type = detectType(content);
       const target = yield* validateFileName(
@@ -109,17 +221,29 @@ const addCommand = Command.make(
       if (!(force && fileExists(context, target))) {
         yield* requireFree(context, target, type);
       }
-      const secret =
+      const imported: Imported =
         type === "kube"
-          ? yield* importKubeconfig(source, Option.getOrNull(kubeContext))
+          ? { secret: yield* importKubeconfig(source, selected) }
           : yield* importSshKey(source, content);
+      const { secret } = imported;
       yield* saveFile(context, target, secret);
       yield* Console.log(
         `${icons.success} ${TYPE_LABELS[type]} ${bold(`"${target}"`)} stored in context ${bold(`"${context}"`)}`
       );
+      yield* Console.log(dim(`  Use it with: envsec -c ${context} shell`));
+      if (removePlaintext) {
+        yield* removeOriginal(context, target, source, imported);
+        return;
+      }
       yield* Console.log(
         dim(
-          `  Use it with: envsec -c ${context} shell\n  ${source} is unchanged and still readable by every program you run.`
+          keptNotice({
+            context,
+            kubeContext: selected,
+            name: target,
+            secret,
+            source,
+          })
         )
       );
     })

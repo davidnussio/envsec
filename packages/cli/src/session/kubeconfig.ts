@@ -15,7 +15,13 @@ const NamedUser = Schema.Struct({
   user: Schema.NullishOr(Schema.Record(Schema.String, Schema.Unknown)),
 });
 
+const NamedContext = Schema.Struct({
+  context: Schema.Struct({ user: Schema.String }),
+  name: Schema.String,
+});
+
 const decodeUsers = Schema.decodeUnknownOption(Schema.Array(NamedUser));
+const decodeContexts = Schema.decodeUnknownOption(Schema.Array(NamedContext));
 const decodeCredential = Schema.decodeUnknownOption(Credential);
 
 const CREDENTIAL_FIELDS = new Set(Object.keys(Credential.fields));
@@ -69,6 +75,15 @@ const toStatus = (user: Record<string, unknown>): ExecStatus | null => {
       : {}),
   };
 };
+
+/** The user that context `name` logs in with, when the context is there. */
+export const userOfContext = (
+  config: Record<string, unknown>,
+  name: string
+): string | null =>
+  Option.getOrNull(decodeContexts(config.contexts ?? []))?.find(
+    (entry) => entry.name === name
+  )?.context.user ?? null;
 
 /** Whether every user can be used from the shell, and at least one exists. */
 export const checkUsers = (config: Record<string, unknown>): UsersCheck => {

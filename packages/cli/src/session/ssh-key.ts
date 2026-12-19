@@ -11,7 +11,7 @@ const ASKPASS_TIMEOUT_MS = 15_000;
 const SCRIPT_MODE = 0o700;
 const WRONG_PASSPHRASE = /incorrect passphrase/iu;
 
-const shellQuote = (text: string): string =>
+export const shellQuote = (text: string): string =>
   `'${text.replaceAll("'", String.raw`'\''`)}'`;
 
 /**
