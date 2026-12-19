@@ -121,8 +121,8 @@ A kubeconfig can exceed what the credential stores accept (2,560 bytes on Window
 1. Decrypt the files of the context. If one fails, stop before starting the shell. While secrets are scrambled (a decoy was read) files are withheld, with one line that points to `envsec alerts restore`.
 2. Create `envsec-<pid>-XXXXXX` (mode 0700) in the temporary directory. Socket paths are limited to 104 bytes on macOS: fall back to `/tmp` when the path is too long.
 3. Open the request socket and write the generated kubeconfig.
-4. Start the shell with `KUBECONFIG`, `SSH_AUTH_SOCK` and `ENVSEC_SESSION_TOKEN` set. They win over a secret with the same name.
-5. Load the SSH keys in the agent. The shell waits until this is done.
+4. Start the SSH agent and load the keys.
+5. Start the shell with `KUBECONFIG`, `SSH_AUTH_SOCK` and `ENVSEC_SESSION_TOKEN` set. They win over a secret with the same name.
 
 The banner adds one line: `2 files: kubeconfig, id_ed25519`.
 
@@ -173,11 +173,11 @@ The answer is an `ExecCredential` in the API version requested through `KUBERNET
 
 ### SSH
 
-The shell is started **by** the agent: `ssh-agent -a <dir>/agent <shell> <args>`.
+An agent is started for the session, next to the shell: `ssh-agent -a <dir>/agent /bin/cat`, where envsec holds the input of `cat`.
 
-- _Observed_: the process envsec starts becomes the shell, so exit codes and signals work as today.
-- _Observed_: the agent stops by itself within 10 seconds after the shell is killed with SIGKILL. Keys cannot outlive the shell.
-- Keys are loaded with `ssh-add -` from stdin, never from a file. A passphrase reaches `ssh-add` through a pipe that is read once.
+- The agent ends when its command does, and `cat` ends when envsec does. _Observed_ on macOS and on Debian 12: the agent is gone about 10 seconds after envsec exits, also when envsec is killed with SIGKILL. Keys cannot outlive the session.
+- The shell is not started through the agent. _Observed_ on Debian 12: `ssh-agent` is setgid there, and a shell started through it loses `TMPDIR`, `LD_LIBRARY_PATH` and the other variables the loader drops for such programs.
+- Keys are loaded with `ssh-add -` from stdin, never from a file, before the shell starts. A passphrase reaches `ssh-add` through a pipe that is read once.
 - _Observed_: a real login to a local `sshd` works with no private key on disk.
 
 The agent replaces the user's own one inside the shell, so keys that are only in that agent are not available there.

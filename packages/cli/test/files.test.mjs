@@ -395,7 +395,7 @@ test(
   "SSH keys are in an agent that ends with the shell",
   { skip },
   async () => {
-    await withSandbox(({ cli, directory, shell }) => {
+    await withSandbox(({ cli, directory, shell, temporary }) => {
       const fingerprints = ["plain", "locked"].map((name) => {
         const file = path.join(directory, name);
         const passphrase = name === "plain" ? "" : PASSPHRASE;
@@ -417,7 +417,8 @@ test(
       });
       const result = shell(`
 ssh-add -l
-echo "agent: $SSH_AGENT_PID $SSH_AUTH_SOCK"
+echo "agent: $SSH_AUTH_SOCK"
+echo "tmp: $TMPDIR"
 echo message > "$TMPDIR/message"
 ssh-keygen -q -Y sign -f ${directory}/locked.pub -n test "$TMPDIR/message" 2>/dev/null
 exit 3
@@ -427,9 +428,10 @@ exit 3
         assert.ok(result.stdout.includes(fingerprint), result.stderr);
       }
       assert.ok(existsSync(path.join(directory, "tmp", "message.sig")));
-      const [, socket] =
-        /^agent: \d+ (?<socket>.+)$/mu.exec(result.stdout) ?? [];
+      const [, socket] = /^agent: (?<socket>.+)$/mu.exec(result.stdout) ?? [];
       assert.ok(socket && !existsSync(socket));
+      // Where ssh-agent is setgid, a shell started through it would lose this.
+      assert.ok(result.stdout.includes(`tmp: ${temporary}\n`), result.stdout);
 
       assert.match(
         shell("ssh-add -l 2>&1; true\n", "--no-files").stdout,

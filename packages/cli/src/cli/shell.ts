@@ -191,11 +191,13 @@ export const shellCommand = Command.make(
         );
       }
 
-      const command = session?.command({ args, bin }) ?? { args, bin };
+      for (const warning of session?.warnings ?? []) {
+        yield* Console.error(`${stderrUi.icons.warning} ${warning}`);
+      }
 
       yield* Effect.callback(
         (resume: (result: Effect.Effect<void, ShellNotFoundError>) => void) => {
-          const child = spawn(command.bin, command.args, {
+          const child = spawn(bin, args, {
             env: childEnv,
             stdio: "inherit",
           });
@@ -209,18 +211,6 @@ export const shellCommand = Command.make(
                 })
               )
             );
-          });
-
-          child.on("spawn", async () => {
-            const warnings =
-              (await session
-                ?.onStarted()
-                .catch((error: unknown) => [
-                  `SSH keys were not loaded: ${String(error)}`,
-                ])) ?? [];
-            for (const warning of warnings) {
-              process.stderr.write(`${stderrUi.icons.warning} ${warning}\n`);
-            }
           });
 
           child.on("close", (code, signal) => {

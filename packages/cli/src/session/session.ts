@@ -5,6 +5,8 @@
  * so the directory goes away on exit, and the next session removes what a
  * killed one left behind.
  */
+import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   existsSync,
@@ -23,7 +25,6 @@ import { startBroker } from "./broker.js";
 import type { Broker } from "./broker.js";
 import { SESSION_TOKEN_VARIABLE } from "./credential-helper.js";
 import { splitKubeconfig } from "./kubeconfig.js";
-import { createPipe, openForReader, writeAndClose } from "./one-time-pipe.js";
 import { runSshTool } from "./ssh-key.js";
 
 const PRIVATE_FILE_MODE = 0o600;
@@ -36,19 +37,12 @@ const POLL_MS = 10;
 /** Inside a binary made by `bun build --compile`, sources have this prefix. */
 const COMPILED_ROOT = "$bunfs";
 
-export interface ShellCommand {
-  readonly args: readonly string[];
-  readonly bin: string;
-}
-
 export interface Session {
   readonly close: () => void;
-  /** The command that starts the shell, through the SSH agent if needed. */
-  readonly command: (shell: ShellCommand) => ShellCommand;
   readonly env: Record<string, string>;
-  /** Finish the setup once the shell process exists. Returns warnings. */
-  readonly onStarted: () => Promise<string[]>;
   readonly summary: () => string | null;
+  /** What could not be set up, to tell before the shell starts. */
+  readonly warnings: readonly string[];
 }
 
 const isRunning = (pid: number): boolean => {
@@ -102,14 +96,24 @@ const waitForFile = async (file: string): Promise<boolean> => {
   return false;
 };
 
-/** Waits for a line on the pipe `$0`, then becomes the command in `$@`. */
-const WAIT_SCRIPT = 'read -r _ < "$0"; exec "$@"';
+const ignoreError = (): void => undefined;
 
-const openGate = async (pipe: string): Promise<void> => {
-  const descriptor = await openForReader(pipe, AGENT_TIMEOUT_MS);
-  if (descriptor !== null) {
-    await writeAndClose(descriptor, "ready\n", AGENT_TIMEOUT_MS);
-  }
+/**
+ * An agent that cannot outlive envsec. It ends when its command does, and
+ * `cat` ends when its input closes: on exit, or when envsec is killed.
+ *
+ * The shell is not that command. Where ssh-agent is setgid, as on Debian and
+ * Ubuntu, its command loses TMPDIR, LD_LIBRARY_PATH and the other variables
+ * the loader drops for such programs.
+ */
+const startAgent = (socket: string): ChildProcess => {
+  const agent = spawn("ssh-agent", ["-a", socket, "/bin/cat"], {
+    stdio: ["pipe", "ignore", "ignore"],
+  });
+  // Not installed: the socket never appears, and loading the keys says so.
+  agent.on("error", ignoreError);
+  agent.stdin?.on("error", ignoreError);
+  return agent;
 };
 
 const describeCount = (count: number, unit: string): string =>
@@ -120,11 +124,13 @@ export const startSession = async (
 ): Promise<Session> => {
   const directory = createDirectory();
   const env: Record<string, string> = {};
+  const warnings: string[] = [];
   let broker: Broker | null = null;
-  let gate: string | null = null;
+  let agent: ChildProcess | null = null;
 
   const close = () => {
     broker?.close();
+    agent?.kill();
     rmSync(directory, { force: true, recursive: true });
   };
 
@@ -132,6 +138,26 @@ export const startSession = async (
     secret.type === "ssh" ? [{ name, ...secret }] : []
   );
   const agentSocket = path.join(directory, "agent");
+
+  const loadKeys = async (): Promise<void> => {
+    if (!(await waitForFile(agentSocket))) {
+      warnings.push("The SSH agent did not start: no key was loaded");
+      return;
+    }
+    for (const { key, name, passphrase } of sshKeys) {
+      // oxlint-disable-next-line no-await-in-loop -- the agent keeps this order when it offers keys
+      const result = await runSshTool("ssh-add", ["-q", "-"], {
+        env: { SSH_AUTH_SOCK: agentSocket },
+        input: key,
+        passphrase,
+      });
+      if (result.exitCode !== 0) {
+        warnings.push(
+          `SSH key "${name}" was not loaded: ${result.stderr.trim()}`
+        );
+      }
+    }
+  };
 
   try {
     const kube = files
@@ -156,65 +182,17 @@ export const startSession = async (
     }
     if (sshKeys.length > 0) {
       env.SSH_AUTH_SOCK = agentSocket;
-      gate = await createPipe(directory);
+      agent = startAgent(agentSocket);
+      await loadKeys();
     }
   } catch (error) {
     close();
     throw error;
   }
 
-  const loadKeys = async (): Promise<string[]> => {
-    if (!(await waitForFile(agentSocket))) {
-      return ["The SSH agent did not start: no key was loaded"];
-    }
-    const warnings: string[] = [];
-    for (const { key, name, passphrase } of sshKeys) {
-      // oxlint-disable-next-line no-await-in-loop -- the agent keeps this order when it offers keys
-      const result = await runSshTool("ssh-add", ["-q", "-"], {
-        env: { SSH_AUTH_SOCK: agentSocket },
-        input: key,
-        passphrase,
-      });
-      if (result.exitCode !== 0) {
-        warnings.push(
-          `SSH key "${name}" was not loaded: ${result.stderr.trim()}`
-        );
-      }
-    }
-    return warnings;
-  };
-
   return {
     close,
-    // The agent belongs to the shell, so it ends with it whatever happens to
-    // envsec. The shell waits at the gate until the keys are loaded.
-    command: ({ args, bin }) =>
-      gate === null
-        ? { args, bin }
-        : {
-            args: [
-              "-a",
-              agentSocket,
-              "/bin/sh",
-              "-c",
-              WAIT_SCRIPT,
-              gate,
-              bin,
-              ...args,
-            ],
-            bin: "ssh-agent",
-          },
     env,
-    onStarted: async () => {
-      if (gate === null) {
-        return [];
-      }
-      try {
-        return await loadKeys();
-      } finally {
-        await openGate(gate);
-      }
-    },
     summary: () => {
       if (!broker) {
         return null;
@@ -225,5 +203,6 @@ export const startSession = async (
         : "";
       return `kube credential given ${describeCount(granted, "time")}${turnedAway}`;
     },
+    warnings,
   };
 };
