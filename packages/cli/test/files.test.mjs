@@ -32,6 +32,7 @@ import {
 import { checkUsers, splitKubeconfig } from "../dist/session/kubeconfig.js";
 
 const CLI = fileURLToPath(new URL("e2e-main.mjs", import.meta.url));
+const MAIN = fileURLToPath(new URL("../dist/main.js", import.meta.url));
 const CONTEXT = "test.files";
 const TOKEN = "fake-token-for-tests";
 const PASSPHRASE = "it's a fake 'passphrase'";
@@ -304,6 +305,20 @@ test("file commands store, list, export and delete", { skip }, async () => {
       0
     );
 
+    // The shell completions get the names without opening anything.
+    const names = spawnSync(
+      process.execPath,
+      [MAIN, "__complete", "files", CONTEXT],
+      {
+        encoding: "utf-8",
+        env: {
+          ...process.env,
+          ENVSEC_DB: path.join(directory, "store.sqlite"),
+        },
+      }
+    );
+    assert.equal(names.stdout, "kubeconfig\n");
+
     // A file is not a secret: it never becomes a variable.
     assert.ok(!succeed(cli("env")).includes("KUBECONFIG"));
 
@@ -396,7 +411,7 @@ test(
 ask() { kubectl "${directory}/plugin.mjs"; }
 echo "secrets in files: $(grep -rl -e ${TOKEN} -e "$ENVSEC_SESSION_TOKEN" "$(dirname "$KUBECONFIG")" | wc -l | tr -d ' ')"
 echo "kubectl: $(ask)"
-echo "no token: $(env -u ENVSEC_SESSION_TOKEN "${process.execPath}" "${fileURLToPath(new URL("../dist/main.js", import.meta.url))}" __credential kube "$(dirname "$KUBECONFIG")/kube" "token user" 2>&1)"
+echo "no token: $(env -u ENVSEC_SESSION_TOKEN "${process.execPath}" "${MAIN}" __credential kube "$(dirname "$KUBECONFIG")/kube" "token user" 2>&1)"
 for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do ask > "$TMPDIR/answer.$i" 2>&1 & done; wait
 echo "parallel: $(grep -l ${TOKEN} "$TMPDIR"/answer.* | wc -l | tr -d ' ')"
 exit 7

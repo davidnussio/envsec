@@ -1,8 +1,4 @@
-/**
- * EXPERIMENTAL: where credential files live. They sit in a folder next to the
- * database and not inside it, so trying this out (or dropping it) changes
- * nothing for the released envsec.
- */
+/** EXPERIMENTAL: reading and writing the credential files of a context. */
 import {
   existsSync,
   mkdirSync,
@@ -20,7 +16,7 @@ import {
 } from "@envsec/core";
 import { Effect } from "effect";
 
-import { resolveDbPath } from "../db-path.js";
+import { FILE_EXTENSION, filesRoot } from "./file-location.js";
 import {
   decryptFile,
   encryptFile,
@@ -31,7 +27,6 @@ import {
 import type { EncryptedFileValue, FileSecretValue } from "./file-secret.js";
 
 const PRIVATE_DIRECTORY_MODE = 0o700;
-const EXTENSION = ".enc";
 const NAME_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/u;
 
 export interface StoredFile {
@@ -45,10 +40,8 @@ export interface OpenedFile extends StoredFile {
   readonly secret: FileSecretValue;
 }
 
-const filesRoot = (): string => `${resolveDbPath()}.files`;
-
 const filePath = (context: string, name: string): string =>
-  path.join(filesRoot(), context, `${name}${EXTENSION}`);
+  path.join(filesRoot(), context, `${name}${FILE_EXTENSION}`);
 
 /** Not `envsec.<context>`: a file key can never collide with a secret. */
 const keyService = (context: string): string => `envsec-file.${context}`;
@@ -115,8 +108,8 @@ export const listFiles = Effect.fn("listFiles")(function* listFiles(
   const directory = path.join(filesRoot(), context);
   const names = yield* attempt(directory, "list the files", () =>
     listNames(directory)
-      .filter((entry) => entry.endsWith(EXTENSION))
-      .map((entry) => entry.slice(0, -EXTENSION.length))
+      .filter((entry) => entry.endsWith(FILE_EXTENSION))
+      .map((entry) => entry.slice(0, -FILE_EXTENSION.length))
   );
   return yield* Effect.forEach(
     names,

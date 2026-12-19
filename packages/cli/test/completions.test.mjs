@@ -36,6 +36,13 @@ test("zsh key completion uses the context captured before nested _arguments", ()
   assert.ok(capture < output.indexOf("case $state in"));
 });
 
+test("zsh file completion uses the same captured context", () => {
+  const output = generateCompletions("zsh", "envsec");
+
+  assert.doesNotMatch(shellFunction(output, "_envsec_files"), OPT_ARGS_PATTERN);
+  assert.match(output, /'1:name:_envsec_files'/u);
+});
+
 // ── Real-shell tests: run the generated script against a stub envsec ────
 
 const hasShell = (shell) =>
@@ -53,6 +60,7 @@ case "$2" in
   contexts) printf 'alpha\\nbeta\\n' ;;
   keys) [ "$3" = alpha ] && printf 'api.key\\ndb.pass\\n' ;;
   commands) printf 'deploy\\nmigrate\\n' ;;
+  files) [ "$3" = alpha ] && printf 'id_ed25519\\nkubeconfig\\n' ;;
 esac
 `
   );
@@ -116,6 +124,44 @@ test("bash: cmd run/delete complete saved command names", bashOptions, () => {
   ]);
 });
 
+test(
+  "bash: file completes its commands, options and stored names",
+  bashOptions,
+  () => {
+    assert.deepEqual(completeBash(["envsec", "file", ""]).replies, [
+      "add",
+      "list",
+      "export",
+      "rm",
+    ]);
+    for (const sub of ["export", "rm"]) {
+      const { calls, replies } = completeBash([
+        "envsec",
+        "-c",
+        "alpha",
+        "file",
+        sub,
+        "",
+      ]);
+      assert.deepEqual(replies, ["id_ed25519", "kubeconfig"]);
+      assert.equal(calls, "__complete files alpha\n");
+    }
+    assert.deepEqual(
+      completeBash(["envsec", "-c", "alpha", "file", "rm", "kube"]).replies,
+      ["kubeconfig"]
+    );
+    assert.deepEqual(completeBash(["envsec", "file", "add", "--r"]).replies, [
+      "--remove-plaintext",
+    ]);
+    assert.deepEqual(completeBash(["envsec", "shell", "--no"]).replies, [
+      "--no-inherit",
+      "--no-files",
+    ]);
+    // Without a context there is nothing to ask for.
+    assert.equal(completeBash(["envsec", "file", "export", ""]).calls, "");
+  }
+);
+
 test("bash: --context=value is used for key completion", bashOptions, () => {
   // Default COMP_WORDBREAKS splits on "=", bash 3.2 does not.
   for (const words of [
@@ -178,6 +224,21 @@ test(
     ]);
   }
 );
+
+test("fish: file completes its commands and stored names", fishOptions, () => {
+  assert.deepEqual(completeFish("envsec file ").replies.toSorted(), [
+    "add",
+    "export",
+    "list",
+    "rm",
+  ]);
+  for (const sub of ["export", "rm"]) {
+    const { calls, replies } = completeFish(`envsec -c alpha file ${sub} `);
+    assert.deepEqual(replies.toSorted(), ["id_ed25519", "kubeconfig"]);
+    assert.match(calls, /^__complete files alpha$/mu);
+  }
+  assert.ok(completeFish("envsec shell --no").replies.includes("--no-files"));
+});
 
 const ESEC_PATTERN = /\besec\b/u;
 

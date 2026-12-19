@@ -31,7 +31,8 @@ function __envsec_contexts
     __envsec_complete contexts
 end
 
-function __envsec_keys
+# Query values of the context given with -c, or of the envsec shell.
+function __envsec_of_context
     set -l ctx ""
     set -l args (commandline -opc)
     for i in (seq (count $args))
@@ -46,8 +47,16 @@ function __envsec_keys
         set ctx $ENVSEC_CONTEXT
     end
     if test -n "$ctx"
-        __envsec_complete keys $ctx
+        __envsec_complete $argv[1] $ctx
     end
+end
+
+function __envsec_keys
+    __envsec_of_context keys
+end
+
+function __envsec_files
+    __envsec_of_context files
 end
 
 function __envsec_commands
@@ -67,7 +76,7 @@ function __envsec_command
         switch $arg
             case -c --context --db --completions
                 set skip_value 1
-            case add get delete del search list run env env-file load rescue cmd audit share rename move copy secret shell tui doctor trap alerts
+            case add get delete del search list run env env-file load rescue cmd audit share rename move copy secret file shell tui doctor trap alerts
                 echo $arg
                 return 0
         end
@@ -230,7 +239,20 @@ complete -c envsec -n '__envsec_using_command secret' -l show -d 'Also print the
 # shell
 complete -c envsec -n '__envsec_using_command shell' -l shell -s s -x -a 'bash zsh fish powershell' -d 'Shell to spawn'
 complete -c envsec -n '__envsec_using_command shell' -l no-inherit -d 'Do not inherit parent env'
+complete -c envsec -n '__envsec_using_command shell' -l no-files -d 'Leave out the files of the context'
 complete -c envsec -n '__envsec_using_command shell' -l quiet -s q -d 'Suppress banner'
+
+# file
+complete -c envsec -n __envsec_needs_command -a file -d 'Credential files for envsec shell'
+complete -c envsec -n '__envsec_using_command file; and not __fish_seen_subcommand_from add list export rm' -f -a 'add list export rm'
+complete -c envsec -n '__envsec_using_command file; and __fish_seen_subcommand_from add' -F
+complete -c envsec -n '__envsec_using_command file; and __fish_seen_subcommand_from add' -l name -s n -x -d 'Name to store it under'
+complete -c envsec -n '__envsec_using_command file; and __fish_seen_subcommand_from add' -l kube-context -x -d 'Import only this kubeconfig context'
+complete -c envsec -n '__envsec_using_command file; and __fish_seen_subcommand_from add' -l force -s f -d 'Replace a file with the same name'
+complete -c envsec -n '__envsec_using_command file; and __fish_seen_subcommand_from add' -l remove-plaintext -d 'Delete the original once stored'
+complete -c envsec -n '__envsec_using_command file; and __fish_seen_subcommand_from export rm' -x -a '(__envsec_files)' -d 'Stored file'
+complete -c envsec -n '__envsec_using_command file; and __fish_seen_subcommand_from export' -l output -s o -r -F -d 'File to write'
+complete -c envsec -n '__envsec_using_command file; and __fish_seen_subcommand_from rm' -l yes -s y -d 'Skip confirmation'
 
 # trap: the name is never suggested, \`trap rm\` with a wrong one raises an alert
 complete -c envsec -n __envsec_needs_command -a trap -d 'Create and remove decoy contexts'

@@ -1,14 +1,32 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import { resolveCustomDbPath, resolveDbPath } from "./db-path.js";
+import { FILE_EXTENSION, filesRoot } from "./files/file-location.js";
 
 const dbPath = resolveDbPath();
 const cachePath = path.join(path.dirname(dbPath), "completions.cache");
 
 /** Cache TTL — 60 minutes as safety net. */
 const CACHE_TTL_MS = 60 * 60 * 1000;
+
+/** Names of the files of a context: read from their folder, never cached. */
+const completeFiles = (context: string | undefined): void => {
+  if (!context || path.basename(context) !== context) {
+    return;
+  }
+  try {
+    const entries = readdirSync(path.join(filesRoot(), context)).toSorted();
+    for (const entry of entries) {
+      if (entry.endsWith(FILE_EXTENSION)) {
+        process.stdout.write(`${entry.slice(0, -FILE_EXTENSION.length)}\n`);
+      }
+    }
+  } catch {
+    // The context has no files.
+  }
+};
 
 /**
  * Ultra-fast completion path.
@@ -22,6 +40,10 @@ const tryFastComplete = (): boolean => {
   }
 
   const [, type = "", arg] = args;
+  if (type === "files") {
+    completeFiles(arg);
+    return true;
+  }
 
   try {
     if (!existsSync(cachePath)) {

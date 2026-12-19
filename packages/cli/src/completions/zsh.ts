@@ -30,6 +30,15 @@ _envsec_keys() {
     fi
 }
 
+_envsec_files() {
+    local ctx="\${_envsec_ctx:-$ENVSEC_CONTEXT}"
+    if [[ -n "$ctx" ]]; then
+        local -a files
+        files=("\${(@f)$(_envsec_complete files "$ctx")}")
+        _describe 'file' files
+    fi
+}
+
 _envsec_commands() {
     local -a cmds
     cmds=("\${(@f)$(_envsec_complete commands)}")
@@ -77,6 +86,7 @@ _envsec() {
                 'move:Move secrets between contexts'
                 'copy:Copy secrets between contexts'
                 'secret:Generate a random secret'
+                'file:Credential files for envsec shell'
                 'shell:Spawn shell with secrets'
                 'tui:Interactive terminal UI'
                 'doctor:Run health checks'
@@ -226,10 +236,48 @@ _envsec() {
                         '--show[Also print the stored value]' \\
                         '1:key:_envsec_keys'
                     ;;
+                file)
+                    local -a file_subcommands=(
+                        'add:Store a kubeconfig or an SSH private key'
+                        'list:List the stored files'
+                        'export:Write a file back to disk, in clear'
+                        'rm:Delete a stored file'
+                    )
+                    _arguments '1: :->file_sub' '*:: :->file_args'
+                    case $state in
+                        file_sub)
+                            _describe 'file subcommand' file_subcommands
+                            ;;
+                        file_args)
+                            case $line[1] in
+                                add)
+                                    _arguments \\
+                                        '(-n --name)'{-n,--name}'[Name to store it under]:name:' \\
+                                        '--kube-context[Import only this kubeconfig context]:context:' \\
+                                        '(-f --force)'{-f,--force}'[Replace a file with the same name]' \\
+                                        '--remove-plaintext[Delete the original once stored]' \\
+                                        '1:file:_files'
+                                    ;;
+                                export)
+                                    _arguments \\
+                                        '(-o --output)'{-o,--output}'[File to write]:file:_files' \\
+                                        '1:name:_envsec_files'
+                                    ;;
+                                rm)
+                                    _arguments \\
+                                        '(-y --yes)'{-y,--yes}'[Skip confirmation]' \\
+                                        '1:name:_envsec_files'
+                                    ;;
+                                list) ;;
+                            esac
+                            ;;
+                    esac
+                    ;;
                 shell)
                     _arguments \\
                         '(-s --shell)'{-s,--shell}'[Shell to spawn]:shell:(bash zsh fish powershell)' \\
                         '--no-inherit[Do not inherit parent env]' \\
+                        '--no-files[Leave out the files of the context]' \\
                         '(-q --quiet)'{-q,--quiet}'[Suppress banner]'
                     ;;
                 tui) ;;

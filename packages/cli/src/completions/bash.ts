@@ -63,13 +63,19 @@ _envsec_completions() {
         esac
         if [[ -z "$cmd" ]]; then
             case "$word" in
-                add|get|delete|del|search|list|run|env|env-file|load|rescue|cmd|audit|share|rename|move|copy|secret|shell|tui|doctor|trap|alerts)
+                add|get|delete|del|search|list|run|env|env-file|load|rescue|cmd|audit|share|rename|move|copy|secret|file|shell|tui|doctor|trap|alerts)
                     cmd="$word"
                     ;;
             esac
         elif [[ "$cmd" == "cmd" && -z "$subcmd" ]]; then
             case "$word" in
                 run|search|list|delete)
+                    subcmd="$word"
+                    ;;
+            esac
+        elif [[ "$cmd" == "file" && -z "$subcmd" ]]; then
+            case "$word" in
+                add|list|export|rm)
                     subcmd="$word"
                     ;;
             esac
@@ -114,6 +120,12 @@ _envsec_completions() {
         return 0
     fi
 
+    # Complete the output of file export with file paths
+    if [[ "$cmd" == "file" && ( "$prev" == "-o" || "$prev" == "--output" ) ]]; then
+        COMPREPLY=( $(compgen -P "$reply_prefix" -f -- "$cur") )
+        return 0
+    fi
+
     # Complete --db with file paths
     if [[ "$prev" == "--db" ]]; then
         COMPREPLY=( $(compgen -P "$reply_prefix" -f -- "$cur") )
@@ -124,7 +136,7 @@ _envsec_completions() {
     if [[ "$cur" == -* ]]; then
         case "$cmd" in
             "")
-                opts="-c -d -h --context --debug --json --db --completions --help --version add get delete del search list run env env-file load rescue cmd audit share rename move copy secret shell tui doctor trap alerts"
+                opts="-c -d -h --context --debug --json --db --completions --help --version add get delete del search list run env env-file load rescue cmd audit share rename move copy secret file shell tui doctor trap alerts"
                 ;;
             add)
                 opts="-v -e -h --value --expires --help"
@@ -180,8 +192,24 @@ _envsec_completions() {
             secret)
                 opts="-l -p -e -a -s -A -h --length --prefix --expires --alphanumeric --special --all-chars --show --help"
                 ;;
+            file)
+                case "$subcmd" in
+                    add)
+                        opts="-n -f -h --name --kube-context --force --remove-plaintext --help"
+                        ;;
+                    export)
+                        opts="-o -h --output --help"
+                        ;;
+                    rm)
+                        opts="-y -h --yes --help"
+                        ;;
+                    *)
+                        opts="-h --help add list export rm"
+                        ;;
+                esac
+                ;;
             shell)
-                opts="-s -q -h --shell --no-inherit --quiet --help"
+                opts="-s -q -h --shell --no-inherit --no-files --quiet --help"
                 ;;
             tui)
                 opts="-h --help"
@@ -198,7 +226,7 @@ _envsec_completions() {
     case "$cmd" in
         "")
             # Top-level: complete subcommands
-            COMPREPLY=( $(compgen -W "add get delete del search list run env env-file load rescue cmd audit share rename move copy secret shell tui doctor trap alerts" -- "$cur") )
+            COMPREPLY=( $(compgen -W "add get delete del search list run env env-file load rescue cmd audit share rename move copy secret file shell tui doctor trap alerts" -- "$cur") )
             ;;
         get|delete|del|add|secret)
             # Complete secret keys if context is known
@@ -237,6 +265,18 @@ _envsec_completions() {
                 local cmds
                 cmds="$(_envsec_complete commands)"
                 COMPREPLY=( $(compgen -W "$cmds" -- "$cur") )
+            fi
+            ;;
+        file)
+            if [[ -z "$subcmd" ]]; then
+                COMPREPLY=( $(compgen -W "add list export rm" -- "$cur") )
+            elif [[ "$subcmd" == "add" ]]; then
+                COMPREPLY=( $(compgen -f -- "$cur") )
+            elif [[ "$subcmd" != "list" && -n "$context_val" ]]; then
+                # Complete the names of the stored files
+                local files
+                files="$(_envsec_complete files "$context_val")"
+                COMPREPLY=( $(compgen -W "$files" -- "$cur") )
             fi
             ;;
         env-file)
