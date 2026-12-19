@@ -1,9 +1,11 @@
 import {
   DatabaseConfigDefault,
   DatabaseConfigFrom,
+  PlatformKeychainAccessLive,
   refreshCache,
   SecretStore,
 } from "@envsec/core";
+import type { KeychainAccess } from "@envsec/core";
 import { Console, Effect, Layer, References } from "effect";
 import { Command } from "effect/cli";
 
@@ -17,6 +19,7 @@ import { deleteCommand } from "./cli/delete.js";
 import { doctorCommand } from "./cli/doctor.js";
 import { envFileCommand } from "./cli/env-file.js";
 import { envCommand } from "./cli/env.js";
+import { fileCommand } from "./cli/file.js";
 import { getCommand } from "./cli/get.js";
 import { listCommand } from "./cli/list.js";
 import { loadCommand } from "./cli/load.js";
@@ -55,6 +58,7 @@ const command = rootCommand.pipe(
     rescueCommand,
     shareCommand,
     shellCommand,
+    fileCommand,
     trapCommand,
     alertsCommand,
     tuiCommand,
@@ -140,7 +144,12 @@ const isMutatingCommand = (): boolean => {
 
 export const runCliWithLayer = (
   cachePath: string,
-  secretStoreLayer: Layer.Layer<SecretStore, unknown>
+  secretStoreLayer: Layer.Layer<SecretStore, unknown>,
+  /** Where `envsec file` keeps its keys. */
+  keychainLayer: Layer.Layer<
+    KeychainAccess,
+    unknown
+  > = PlatformKeychainAccessLive
 ): void => {
   const shell = interceptCompletions();
   const complete = interceptComplete();
@@ -168,7 +177,7 @@ export const runCliWithLayer = (
     : cli;
 
   program.pipe(
-    Effect.provide(secretStoreLayer),
+    Effect.provide(Layer.merge(secretStoreLayer, keychainLayer)),
     Effect.provide(nodeServicesLayer),
     // Logs are diagnostics: keep them off stdout, which carries data.
     Effect.provideService(References.LogToStderr, true),
