@@ -6,10 +6,13 @@
 import { connect } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { readLineFromPipe } from "./one-time-pipe.js";
+/**
+ * Set by `envsec shell` in the environment of the shell, and nowhere else.
+ * kubectl passes its environment on to this command.
+ */
+export const SESSION_TOKEN_VARIABLE = "ENVSEC_SESSION_TOKEN";
 
 const SOCKET_TIMEOUT_MS = 5000;
-const ANSWER_TIMEOUT_MS = 10_000;
 const KIND = "ExecCredential";
 const DEFAULT_VERSION = "client.authentication.k8s.io/v1";
 const VERSIONS = new Set([
@@ -41,10 +44,13 @@ export const requestedVersion = (execInfo: string | undefined): string => {
   return apiVersion;
 };
 
-const askForPipe = async (socketPath: string, user: string) => {
+const askBroker = async (
+  socketPath: string,
+  request: { readonly token: string; readonly user: string }
+): Promise<string> => {
   const { promise, reject, resolve } = Promise.withResolvers<string>();
   const socket = connect(socketPath, () => {
-    socket.write(`${JSON.stringify({ user })}\n`);
+    socket.write(`${JSON.stringify(request)}\n`);
   });
   let reply = "";
   socket.setEncoding("utf-8");
@@ -56,21 +62,21 @@ const askForPipe = async (socketPath: string, user: string) => {
     reject(new Error("the envsec shell this credential belongs to is closed"));
   });
   socket.on("close", () => resolve(reply.trim()));
-  const pipe = await promise;
-  if (pipe === "") {
-    throw new Error("the envsec shell did not answer");
-  }
-  return pipe;
+  return await promise;
 };
 
-const requestCredential = async (
+/** The `ExecCredential` for `user`, as the text kubectl reads. */
+export const requestCredential = async (
   socketPath: string,
-  user: string
+  user: string,
+  env: NodeJS.ProcessEnv = process.env
 ): Promise<string> => {
-  const apiVersion = requestedVersion(process.env.KUBERNETES_EXEC_INFO);
-  const pipe = await askForPipe(socketPath, user);
-  const line = await readLineFromPipe(pipe, ANSWER_TIMEOUT_MS);
-  const answer = parseObject(line ?? "");
+  const apiVersion = requestedVersion(env.KUBERNETES_EXEC_INFO);
+  const reply = await askBroker(socketPath, {
+    token: env[SESSION_TOKEN_VARIABLE] ?? "",
+    user,
+  });
+  const answer = parseObject(reply);
   if (typeof answer.refused === "string") {
     throw new TypeError(answer.refused);
   }

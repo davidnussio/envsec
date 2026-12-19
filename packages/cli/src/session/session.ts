@@ -1,8 +1,11 @@
 /**
  * EXPERIMENTAL: what `envsec shell` sets up around the shell when the context
- * has files. The directory never holds a credential, so nothing has to be
- * cleaned up for safety: after a crash it is only litter.
+ * has files. The directory holds no credential stored by envsec. The generated
+ * kubeconfig still carries what the user's own plugins and proxies had in it,
+ * so the directory goes away on exit, and the next session removes what a
+ * killed one left behind.
  */
+import { randomBytes } from "node:crypto";
 import {
   existsSync,
   mkdtempSync,
@@ -18,12 +21,13 @@ import { fileURLToPath } from "node:url";
 import type { OpenedFile } from "../files/file-store.js";
 import { startBroker } from "./broker.js";
 import type { Broker } from "./broker.js";
+import { SESSION_TOKEN_VARIABLE } from "./credential-helper.js";
 import { splitKubeconfig } from "./kubeconfig.js";
 import { createPipe, openForReader, writeAndClose } from "./one-time-pipe.js";
-import { resolvePrograms } from "./processes.js";
 import { runSshTool } from "./ssh-key.js";
 
 const PRIVATE_FILE_MODE = 0o600;
+const TOKEN_BYTES = 32;
 const SESSION_DIRECTORY = /^envsec-(?<pid>\d+)-/u;
 /** macOS refuses longer socket paths. */
 const MAX_SOCKET_PATH = 100;
@@ -43,7 +47,7 @@ export interface Session {
   readonly command: (shell: ShellCommand) => ShellCommand;
   readonly env: Record<string, string>;
   /** Finish the setup once the shell process exists. Returns warnings. */
-  readonly onStarted: (pid: number) => Promise<string[]>;
+  readonly onStarted: () => Promise<string[]>;
   readonly summary: () => string | null;
 }
 
@@ -116,7 +120,6 @@ export const startSession = async (
 ): Promise<Session> => {
   const directory = createDirectory();
   const env: Record<string, string> = {};
-  let shellPid: number | null = null;
   let broker: Broker | null = null;
   let gate: string | null = null;
 
@@ -146,13 +149,10 @@ export const startSession = async (
         mode: PRIVATE_FILE_MODE,
       });
       env.KUBECONFIG = target;
-      broker = await startBroker({
-        allowed: resolvePrograms(kube.allow),
-        credentials,
-        directory,
-        shellPid: () => shellPid,
-        socketPath,
-      });
+      // Never written to a file: finding the kubeconfig is not enough to ask.
+      const token = randomBytes(TOKEN_BYTES).toString("hex");
+      env[SESSION_TOKEN_VARIABLE] = token;
+      broker = await startBroker({ credentials, socketPath, token });
     }
     if (sshKeys.length > 0) {
       env.SSH_AUTH_SOCK = agentSocket;
@@ -205,8 +205,7 @@ export const startSession = async (
             bin: "ssh-agent",
           },
     env,
-    onStarted: async (pid) => {
-      shellPid = pid;
+    onStarted: async () => {
       if (gate === null) {
         return [];
       }
@@ -221,10 +220,10 @@ export const startSession = async (
         return null;
       }
       const { granted, refused } = broker.stats;
-      const turnedAway = [...refused]
-        .map(([name, count]) => `${name} ×${count}`)
-        .join(", ");
-      return `kube credential given ${describeCount(granted, "time")}${turnedAway ? `, refused to ${turnedAway}` : ""}`;
+      const turnedAway = refused
+        ? `, refused ${describeCount(refused, "time")}`
+        : "";
+      return `kube credential given ${describeCount(granted, "time")}${turnedAway}`;
     },
   };
 };

@@ -24,10 +24,12 @@ import {
   newFileKey,
   parseEncryptedFile,
 } from "../dist/files/file-secret.js";
-import { refusal } from "../dist/session/broker.js";
-import { requestedVersion } from "../dist/session/credential-helper.js";
+import { answerRequest, startBroker } from "../dist/session/broker.js";
+import {
+  requestCredential,
+  requestedVersion,
+} from "../dist/session/credential-helper.js";
 import { checkUsers, splitKubeconfig } from "../dist/session/kubeconfig.js";
-import { parseHolders, parseParents } from "../dist/session/processes.js";
 
 const CLI = fileURLToPath(new URL("e2e-main.mjs", import.meta.url));
 const CONTEXT = "test.files";
@@ -136,30 +138,45 @@ test("users that cannot be passed on are rejected", () => {
   assert.match(tokenFile.message, /tokenFile/u);
 });
 
-test("only an allowed program inside the shell gets the credential", () => {
-  const allowed = new Set(["/bin/kubectl"]);
-  const asker = { ancestry: [30, 20, 10, 1], program: "/bin/kubectl" };
-  assert.equal(refusal(asker, 10, allowed), null);
-  assert.notEqual(refusal(asker, 11, allowed), null);
-  assert.notEqual(refusal(asker, null, allowed), null);
-  assert.notEqual(
-    refusal({ ...asker, program: "/bin/cat" }, 10, allowed),
-    null
-  );
-  assert.notEqual(refusal({ ...asker, program: null }, 10, allowed), null);
-  assert.notEqual(refusal({ ancestry: [], program: null }, 10, allowed), null);
+test("only a request with the token of the shell gets the credential", () => {
+  const credentials = new Map([["dev", { token: TOKEN }]]);
+  const ask = (token, user = "dev") =>
+    answerRequest({ token, user }, "secret", credentials);
+  assert.deepEqual(ask("secret"), { status: { token: TOKEN } });
+  for (const token of ["", "other", "secre", "secret "]) {
+    assert.match(ask(token).refused, /only works inside/u);
+  }
+  assert.match(ask("secret", "nobody").refused, /no credential/u);
 });
 
-test("process listings are parsed", () => {
-  assert.deepEqual(parseHolders("p1\nf3\ni77\np2\nf4\ni7\nf5\ni7\n", 7), [2]);
-  assert.deepEqual(
-    [...parseParents("    1     0\n  345     1\n\n")],
-    [
-      [1, 0],
-      [345, 1],
-    ]
-  );
-});
+test(
+  "the broker answers on its socket until it is closed",
+  { skip },
+  async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "evs-broker-"));
+    const socketPath = path.join(directory, "kube");
+    const broker = await startBroker({
+      credentials: new Map([["dev", { token: TOKEN }]]),
+      socketPath,
+      token: "secret",
+    });
+    const ask = (env) => requestCredential(socketPath, "dev", env);
+    try {
+      const answer = await ask({ ENVSEC_SESSION_TOKEN: "secret" });
+      assert.equal(JSON.parse(answer).status.token, TOKEN);
+      await assert.rejects(ask({}), /only works inside/u);
+      await assert.rejects(
+        ask({ ENVSEC_SESSION_TOKEN: "other" }),
+        /only works inside/u
+      );
+      assert.deepEqual(broker.stats, { granted: 1, refused: 2 });
+    } finally {
+      broker.close();
+    }
+    await assert.rejects(ask({ ENVSEC_SESSION_TOKEN: "secret" }), /is closed/u);
+    rmSync(directory, { force: true, recursive: true });
+  }
+);
 
 const execInfo = (version) =>
   JSON.stringify({ apiVersion: `client.authentication.k8s.io/${version}` });
@@ -255,14 +272,9 @@ test("file commands store, list, export and delete", { skip }, async () => {
     assert.notEqual(cli("file", "add", source).status, 0);
     succeed(cli("file", "add", source, "--force"));
 
-    // Replacing a kubeconfig keeps the programs the user allowed…
-    succeed(cli("file", "allow", "kubeconfig", "terraform"));
-    assert.match(succeed(cli("file", "add", source, "--force")), /terraform/u);
-    // …and works when the previous version cannot be opened any more.
-    const keys = path.join(directory, "keychain.json");
-    writeFileSync(keys, "{}");
-    const repaired = succeed(cli("file", "add", source, "--force"));
-    assert.match(repaired, /kubectl, helm, k9s$/mu);
+    // Replacing works when the previous version cannot be opened any more.
+    writeFileSync(path.join(directory, "keychain.json"), "{}");
+    succeed(cli("file", "add", source, "--force"));
 
     const [file] = JSON.parse(succeed(cli("--json", "file", "list")));
     assert.equal(file.name, "kubeconfig");
@@ -302,16 +314,16 @@ test("file commands store, list, export and delete", { skip }, async () => {
 });
 
 test(
-  "kubectl gets its credential in the shell, others do not",
+  "kubectl gets its credential in the shell, and only with its token",
   { skip },
   async () => {
     await withSandbox(({ cli, directory, shell, temporary }) => {
       succeed(cli("file", "add", path.join(directory, "config")));
       const result = shell(`
 ask() { kubectl "${directory}/plugin.mjs"; }
-echo "secrets in files: $(grep -rl ${TOKEN} "$(dirname "$KUBECONFIG")" | wc -l | tr -d ' ')"
+echo "secrets in files: $(grep -rl -e ${TOKEN} -e "$ENVSEC_SESSION_TOKEN" "$(dirname "$KUBECONFIG")" | wc -l | tr -d ' ')"
 echo "kubectl: $(ask)"
-echo "bash: $("${process.execPath}" "${fileURLToPath(new URL("../dist/main.js", import.meta.url))}" __credential kube "$(dirname "$KUBECONFIG")/kube" "token user" 2>&1)"
+echo "no token: $(env -u ENVSEC_SESSION_TOKEN "${process.execPath}" "${fileURLToPath(new URL("../dist/main.js", import.meta.url))}" __credential kube "$(dirname "$KUBECONFIG")/kube" "token user" 2>&1)"
 for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do ask > "$TMPDIR/answer.$i" 2>&1 & done; wait
 echo "parallel: $(grep -l ${TOKEN} "$TMPDIR"/answer.* | wc -l | tr -d ' ')"
 exit 7
@@ -324,9 +336,9 @@ exit 7
         kind: "ExecCredential",
         status: { token: TOKEN },
       });
-      assert.match(result.stdout, /^bash: envsec: .*is not allowed/mu);
+      assert.match(result.stdout, /^no token: envsec: .*only works inside/mu);
       assert.match(result.stdout, /^parallel: 20$/mu);
-      assert.match(result.stderr, /given 21 times, refused to \S+ ×1/u);
+      assert.match(result.stderr, /given 21 times, refused 1 time$/mu);
       assert.deepEqual(
         readdirSync(temporary).filter((entry) => entry.startsWith("envsec-")),
         []
@@ -343,11 +355,15 @@ test("the credential stops at the border of the shell", { skip }, async () => {
     child.stdout.setEncoding("utf-8");
     const closed = once(child, "close");
     child.stdin.write('echo "$KUBECONFIG"\n');
-    while (!output.includes("\n")) {
-      // oxlint-disable-next-line no-await-in-loop -- one chunk after the other
-      const [chunk] = await once(child.stdout, "data");
+    for await (const chunk of child.stdout.iterator({
+      destroyOnReturn: false,
+    })) {
       output += chunk;
+      if (output.includes("\n")) {
+        break;
+      }
     }
+    assert.ok(output.trim(), "Shell closed before printing KUBECONFIG");
     // Kept, to ask again once the session has removed its own.
     const config = path.join(directory, "kept");
     writeFileSync(config, readFileSync(output.trim()));

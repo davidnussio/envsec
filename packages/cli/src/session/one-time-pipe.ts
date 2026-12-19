@@ -3,14 +3,7 @@
  * process to another through the kernel and is never stored in a file.
  */
 import { randomBytes } from "node:crypto";
-import {
-  closeSync,
-  constants,
-  openSync,
-  readSync,
-  rmSync,
-  writeSync,
-} from "node:fs";
+import { closeSync, constants, openSync, rmSync, writeSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -18,7 +11,6 @@ import { runTool } from "./run-tool.js";
 
 const NAME_BYTES = 12;
 const POLL_MS = 5;
-const READ_BUFFER_BYTES = 65_536;
 
 const codeOf = (error: unknown): string | undefined =>
   error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
@@ -85,48 +77,6 @@ export const writeAndClose = async (
         await sleep(POLL_MS);
       }
     }
-  } finally {
-    closeSync(descriptor);
-  }
-};
-
-/**
- * Read one line from `pipe`, or null when none comes in time. Until the writer
- * shows up, reading gives end of file: only the newline marks the end.
- */
-export const readLineFromPipe = async (
-  pipe: string,
-  timeoutMs: number
-): Promise<string | null> => {
-  const deadline = Date.now() + timeoutMs;
-  const buffer = Buffer.alloc(READ_BUFFER_BYTES);
-  const chunks: Buffer[] = [];
-  // oxlint-disable-next-line no-bitwise -- open flags are a bit mask
-  const descriptor = openSync(pipe, constants.O_RDONLY | constants.O_NONBLOCK);
-  try {
-    while (Date.now() < deadline) {
-      let count = 0;
-      try {
-        count = readSync(descriptor, buffer);
-      } catch (error) {
-        if (codeOf(error) !== "EAGAIN") {
-          return null;
-        }
-      }
-      if (count === 0) {
-        // oxlint-disable-next-line no-await-in-loop -- waiting for the writer
-        await sleep(POLL_MS);
-        continue;
-      }
-      const chunk = Buffer.from(buffer.subarray(0, count));
-      const end = chunk.indexOf("\n");
-      if (end !== -1) {
-        chunks.push(chunk.subarray(0, end));
-        return Buffer.concat(chunks).toString("utf-8");
-      }
-      chunks.push(chunk);
-    }
-    return null;
   } finally {
     closeSync(descriptor);
   }

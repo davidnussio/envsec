@@ -214,7 +214,7 @@ export const shellCommand = Command.make(
           child.on("spawn", async () => {
             const warnings =
               (await session
-                ?.onStarted(child.pid ?? 0)
+                ?.onStarted()
                 .catch((error: unknown) => [
                   `SSH keys were not loaded: ${String(error)}`,
                 ])) ?? [];

@@ -12,7 +12,6 @@ import {
 import { Console, Effect, Option } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 
-import type { FileSecretValue } from "../files/file-secret.js";
 import {
   fileExists,
   listFileContexts,
@@ -72,29 +71,6 @@ const requireFree = Effect.fn("requireFree")(function* requireFree(
   }
 });
 
-/**
- * Replacing a kubeconfig updates its credentials, not who may use them. A
- * previous version that cannot be opened must not get in the way: replacing
- * it is how the user repairs it.
- */
-const keepAllowedPrograms = Effect.fn("keepAllowedPrograms")(
-  function* keepAllowedPrograms(
-    context: string,
-    name: string,
-    imported: FileSecretValue
-  ) {
-    if (imported.type !== "kube" || !fileExists(context, name)) {
-      return imported;
-    }
-    const previous = yield* openFile(context, name).pipe(
-      Effect.orElseSucceed(() => null)
-    );
-    return previous?.secret.type === "kube"
-      ? { ...imported, allow: previous.secret.allow }
-      : imported;
-  }
-);
-
 const addCommand = Command.make(
   "add",
   // oxlint-disable-next-line sort-keys -- key order sets the argument/flag order in --help
@@ -133,18 +109,14 @@ const addCommand = Command.make(
       if (!(force && fileExists(context, target))) {
         yield* requireFree(context, target, type);
       }
-      const imported =
+      const secret =
         type === "kube"
           ? yield* importKubeconfig(source, Option.getOrNull(kubeContext))
           : yield* importSshKey(source, content);
-      const secret = yield* keepAllowedPrograms(context, target, imported);
       yield* saveFile(context, target, secret);
       yield* Console.log(
         `${icons.success} ${TYPE_LABELS[type]} ${bold(`"${target}"`)} stored in context ${bold(`"${context}"`)}`
       );
-      if (secret.type === "kube") {
-        yield* Console.log(dim(`  Can be used by: ${secret.allow.join(", ")}`));
-      }
       yield* Console.log(
         dim(
           `  Use it with: envsec -c ${context} shell\n  ${source} is unchanged and still readable by every program you run.`
@@ -181,34 +153,6 @@ const listCommand = Command.make("list", {}, () =>
     }
   })
 ).pipe(Command.withDescription("List the files of a context, or all of them"));
-
-const allowCommand = Command.make(
-  "allow",
-  // oxlint-disable-next-line sort-keys -- key order sets the argument order
-  {
-    name: nameArg,
-    program: Argument.String("program").pipe(
-      Argument.withDescription("A command name, or the path of a program")
-    ),
-  },
-  ({ name, program }) =>
-    Effect.gen(function* allowProgram() {
-      const context = yield* requireContext;
-      const { secret } = yield* openFile(context, name);
-      if (secret.type !== "kube") {
-        return yield* Effect.fail(
-          new Error(
-            "Only a kubeconfig has a list of programs: an SSH key is used through the agent"
-          )
-        );
-      }
-      const allow = [...new Set([...secret.allow, program])];
-      yield* saveFile(context, name, { ...secret, allow });
-      yield* Console.log(
-        `${icons.success} ${bold(`"${name}"`)} can be used by: ${allow.join(", ")}\n${dim("  Open a new envsec shell for this to apply.")}`
-      );
-    })
-).pipe(Command.withDescription("Let one more program use a kubeconfig"));
 
 const exportCommand = Command.make(
   "export",
@@ -288,13 +232,7 @@ export const fileCommand = Command.make("file").pipe(
   Command.withDescription(
     "Experimental: credential files for envsec shell (kubeconfig, SSH keys)"
   ),
-  Command.withSubcommands([
-    addCommand,
-    listCommand,
-    allowCommand,
-    exportCommand,
-    rmCommand,
-  ])
+  Command.withSubcommands([addCommand, listCommand, exportCommand, rmCommand])
 );
 
 /**

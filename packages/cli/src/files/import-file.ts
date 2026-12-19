@@ -9,7 +9,6 @@ import { readSecret } from "../cli/prompt.js";
 import { checkUsers } from "../session/kubeconfig.js";
 import { runTool } from "../session/run-tool.js";
 import { readPublicKey } from "../session/ssh-key.js";
-import { DEFAULT_KUBE_PROGRAMS } from "./file-secret.js";
 import type { KubeFileSecret, SshFileSecret } from "./file-secret.js";
 
 const PRIVATE_KEY = /^-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----/u;
@@ -76,7 +75,6 @@ export const importKubeconfig = Effect.fn("importKubeconfig")(
       return yield* problem(source, `Cannot use ${source}: ${check.message}`);
     }
     const secret: KubeFileSecret = {
-      allow: [...DEFAULT_KUBE_PROGRAMS],
       config,
       type: "kube",
     };

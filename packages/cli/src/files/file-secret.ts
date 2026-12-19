@@ -9,11 +9,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 
 import { Option, Schema } from "effect";
 
-/** Programs that may ask for a kube credential, unless the user adds more. */
-export const DEFAULT_KUBE_PROGRAMS = ["kubectl", "helm", "k9s"] as const;
-
 const KubeFile = Schema.Struct({
-  allow: Schema.Array(Schema.String),
   /** The whole kubeconfig, credentials included. */
   config: Schema.Record(Schema.String, Schema.Unknown),
   type: Schema.Literal("kube"),

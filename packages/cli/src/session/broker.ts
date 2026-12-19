@@ -2,41 +2,37 @@
  * EXPERIMENTAL: answers requests for kube credentials while `envsec shell` is
  * open. See "A request, step by step" in shell-files-spec.md.
  */
-import { fstatSync } from "node:fs";
+import { timingSafeEqual } from "node:crypto";
 import { createServer } from "node:net";
 import type { Server, Socket } from "node:net";
-import path from "node:path";
 
 import { Option, Schema } from "effect";
 
 import type { ExecStatus } from "./kubeconfig.js";
-import { createPipe, openForReader, writeAndClose } from "./one-time-pipe.js";
-import { ancestryOf, executableOf, findHolders } from "./processes.js";
 
-const READER_TIMEOUT_MS = 3000;
-const WRITE_TIMEOUT_MS = 3000;
+const REQUEST_TIMEOUT_MS = 3000;
 const MAX_REQUEST_LENGTH = 4096;
 
 const decodeRequest = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ user: Schema.String }))
+  Schema.fromJsonString(
+    Schema.Struct({ token: Schema.String, user: Schema.String })
+  )
 );
 
+export interface BrokerRequest {
+  /** What the helper found in its environment. */
+  readonly token: string;
+  readonly user: string;
+}
+
 /** What the helper gets back: a credential, or the reason there is none. */
-export const BrokerAnswer = Schema.Union([
-  Schema.Struct({ refused: Schema.String }),
-  Schema.Struct({
-    status: Schema.Struct({
-      clientCertificateData: Schema.optionalKey(Schema.String),
-      clientKeyData: Schema.optionalKey(Schema.String),
-      token: Schema.optionalKey(Schema.String),
-    }),
-  }),
-]);
+export type BrokerAnswer =
+  | { readonly refused: string }
+  | { readonly status: ExecStatus };
 
 export interface BrokerStats {
   granted: number;
-  /** Executables that were turned away, with how many times. */
-  readonly refused: Map<string, number>;
+  refused: number;
 }
 
 export interface Broker {
@@ -44,109 +40,74 @@ export interface Broker {
   readonly stats: BrokerStats;
 }
 
-export interface Asker {
-  /** The helper, its parent, the parent's parent… */
-  readonly ancestry: readonly number[];
-  /** Executable of the program that ran the helper. */
-  readonly program: string | null;
-}
-
-/** Why `asker` gets nothing, or null when it may have the credential. */
-export const refusal = (
-  asker: Asker,
-  shellPid: number | null,
-  allowed: ReadonlySet<string>
-): string | null => {
-  if (shellPid === null || !asker.ancestry.includes(shellPid)) {
-    return "this credential only works inside the envsec shell it belongs to";
-  }
-  if (asker.program === null || !allowed.has(asker.program)) {
-    return `${asker.program ?? "an unknown program"} is not allowed to use this credential. If it should be: envsec file allow <name> ${asker.program ?? "<program>"}`;
-  }
-  return null;
+const sameToken = (given: string, expected: string): boolean => {
+  const left = Buffer.from(given);
+  const right = Buffer.from(expected);
+  return left.length === right.length && timingSafeEqual(left, right);
 };
 
-const identify = async (descriptor: number): Promise<Asker> => {
-  const holders = await findHolders(fstatSync(descriptor).ino);
-  const [helper] = holders;
-  if (helper === undefined || holders.length > 1) {
-    return { ancestry: [], program: null };
+/**
+ * The credential `request` asks for. The token exists only in the environment
+ * of the shell: it tells a program started there from one that just found the
+ * files of the session.
+ */
+export const answerRequest = (
+  request: BrokerRequest,
+  token: string,
+  credentials: ReadonlyMap<string, ExecStatus>
+): BrokerAnswer => {
+  if (!sameToken(request.token, token)) {
+    return {
+      refused:
+        "this credential only works inside the envsec shell it belongs to",
+    };
   }
-  const ancestry = await ancestryOf(helper);
-  const [, parent] = ancestry;
-  return {
-    ancestry,
-    program: parent === undefined ? null : await executableOf(parent),
-  };
+  const status = credentials.get(request.user);
+  return status
+    ? { status }
+    : { refused: `there is no credential for user "${request.user}"` };
 };
 
 export const startBroker = async (options: {
-  readonly allowed: ReadonlySet<string>;
   readonly credentials: ReadonlyMap<string, ExecStatus>;
-  readonly directory: string;
-  readonly shellPid: () => number | null;
   readonly socketPath: string;
+  readonly token: string;
 }): Promise<Broker> => {
-  const { allowed, credentials, directory, shellPid, socketPath } = options;
-  const stats: BrokerStats = { granted: 0, refused: new Map() };
+  const { credentials, socketPath, token } = options;
+  const stats: BrokerStats = { granted: 0, refused: 0 };
+  const connections = new Set<Socket>();
 
-  const decide = async (
-    descriptor: number,
-    user: string
-  ): Promise<typeof BrokerAnswer.Type> => {
-    const asker = await identify(descriptor);
-    const reason = refusal(asker, shellPid(), allowed);
-    if (reason !== null) {
-      const name = path.basename(asker.program ?? "unknown");
-      stats.refused.set(name, (stats.refused.get(name) ?? 0) + 1);
-      return { refused: reason };
-    }
-    const status = credentials.get(user);
-    if (!status) {
-      return { refused: `there is no credential for user "${user}"` };
-    }
-    stats.granted += 1;
-    return { status };
-  };
-
-  const serve = async (socket: Socket, request: string) => {
-    const decoded = Option.getOrNull(decodeRequest(request));
-    if (!decoded) {
+  const serve = (socket: Socket, line: string) => {
+    const request = Option.getOrNull(decodeRequest(line));
+    if (!request) {
+      stats.refused += 1;
       socket.destroy();
       return;
     }
-    const pipe = await createPipe(directory);
-    socket.end(`${pipe}\n`);
-    const descriptor = await openForReader(pipe, READER_TIMEOUT_MS);
-    if (descriptor === null) {
-      return;
+    const answer = answerRequest(request, token, credentials);
+    if ("status" in answer) {
+      stats.granted += 1;
+    } else {
+      stats.refused += 1;
     }
-    let answer: typeof BrokerAnswer.Type = {
-      refused: "envsec could not tell who is asking",
-    };
-    try {
-      answer = await decide(descriptor, decoded.user);
-    } finally {
-      await writeAndClose(
-        descriptor,
-        `${JSON.stringify(answer)}\n`,
-        WRITE_TIMEOUT_MS
-      );
-    }
+    socket.end(`${JSON.stringify(answer)}\n`);
   };
 
   const onConnection = (socket: Socket) => {
-    let request = "";
+    connections.add(socket);
+    socket.once("close", () => connections.delete(socket));
+    socket.setTimeout(REQUEST_TIMEOUT_MS, () => socket.destroy());
     socket.setEncoding("utf-8");
+    // A failed request must not end the shell: the helper says why.
     socket.on("error", () => socket.destroy());
+    let received = "";
     socket.on("data", (chunk: string) => {
-      const [line, ...rest] = `${request}${chunk}`.split("\n");
-      request += chunk;
-      if (rest.length > 0) {
+      received += chunk;
+      const end = received.indexOf("\n");
+      if (end !== -1) {
         socket.removeAllListeners("data");
-        // A failed request must not end the shell: the helper says why.
-        serve(socket, line ?? "").catch(() => socket.destroy());
-      } else if (request.length > MAX_REQUEST_LENGTH) {
+        serve(socket, received.slice(0, end));
+      } else if (received.length > MAX_REQUEST_LENGTH) {
         socket.destroy();
       }
     });
@@ -157,5 +118,13 @@ export const startBroker = async (options: {
   server.once("error", reject);
   server.listen(socketPath, () => resolve(server));
   await promise;
-  return { close: () => server.close(), stats };
+  return {
+    close: () => {
+      server.close();
+      for (const socket of connections) {
+        socket.destroy();
+      }
+    },
+    stats,
+  };
 };
