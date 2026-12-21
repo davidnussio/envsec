@@ -17,13 +17,16 @@ import { KeychainAccess } from "../services/keychain-access.js";
  * Credential target format: "envsec:<service>/<account>"
  */
 
-const runPowerShell = (script: string) =>
+const ignoreStreamError = (): void => undefined;
+
+/** Secrets go in `stdin`, never in `script`: other processes can read the command line. */
+const runPowerShell = (script: string, stdin?: string) =>
   Effect.callback<
     { exitCode: number; stdout: string; stderr: string },
     KeychainError
   >((resume, signal) => {
     // `signal` aborts on fiber interruption, which kills the child process.
-    execFile(
+    const child = execFile(
       "powershell.exe",
       ["-NoProfile", "-NonInteractive", "-Command", script],
       // 1MB buffer for large scripts
@@ -57,8 +60,16 @@ const runPowerShell = (script: string) =>
         );
       }
     );
+
+    if (stdin !== undefined) {
+      // A child that exits without reading stdin raises EPIPE here, which
+      // would crash the process with no listener. Its exit status and
+      // stderr already report the failure.
+      child.stdin?.on("error", ignoreStreamError);
+      child.stdin?.end(stdin);
+    }
   }).pipe(
-    // Never log the script: it contains the secret value.
+    // Never log the stdin: it contains the secret value.
     Effect.tap((result) =>
       Effect.logDebug(`powershell exited with ${result.exitCode}`)
     )
@@ -82,9 +93,11 @@ const targetName = (service: string, account: string) =>
 /**
  * P/Invoke-based PowerShell script for writing credentials.
  * Uses CredWriteW directly — avoids cmdkey and its nested shell escaping issues.
- * All dynamic values are injected via PS single-quoted strings (escapePS).
+ * Target and user are injected via PS single-quoted strings (escapePS). The
+ * password is read from stdin as base64 of its UTF-8 bytes, so it stays out
+ * of the command line and does not depend on the console's input encoding.
  */
-const credWriteScript = (target: string, user: string, password: string) =>
+const credWriteScript = (target: string, user: string) =>
   [
     `Add-Type @'`,
     "using System;",
@@ -116,7 +129,9 @@ const credWriteScript = (target: string, user: string, password: string) =>
     "  }",
     "}",
     `'@`,
-    `$ok = [CredWriter]::Write('${target}', '${user}', '${password}')`,
+    "$encoded = [Console]::In.ReadToEnd().Trim()",
+    "$pass = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($encoded))",
+    `$ok = [CredWriter]::Write('${target}', '${user}', $pass)`,
     "if (-not $ok) { exit 1 }",
   ].join("\n");
 
@@ -238,10 +253,12 @@ const make = KeychainAccess.of({
   ) {
     const target = escapePS(targetName(service, account));
     const user = escapePS(account);
-    const pass = escapePS(password);
 
-    const script = credWriteScript(target, user, pass);
-    const result = yield* runPowerShell(script);
+    const script = credWriteScript(target, user);
+    const result = yield* runPowerShell(
+      script,
+      Buffer.from(password, "utf-8").toString("base64")
+    );
 
     if (result.exitCode !== 0) {
       return yield* new KeychainError({
